@@ -3,7 +3,21 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="color-scheme" content="light" />
+    <meta name="theme-color" content="#F2EEE9" />
+    <script>
+      // Apply the theme before first paint. The landing page (/) is always light.
+      (function () {
+        var theme = 'light';
+        if (location.pathname !== '/' || location.search) {
+          try { theme = localStorage.getItem('breakframe:theme') || ''; } catch (e) { theme = ''; }
+          if (theme !== 'light' && theme !== 'dark') theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        }
+        document.documentElement.dataset.theme = theme;
+        document.querySelector('meta[name="color-scheme"]').setAttribute('content', theme);
+        document.querySelector('meta[name="theme-color"]').setAttribute('content', theme === 'dark' ? '#121316' : '#F2EEE9');
+      })();
+    </script>
     <title>BREAKFRAME</title>
     <link rel="stylesheet" href="/src/ui/tokens.css" />
   </head>
@@ -11,7 +25,10 @@
     <div class="studio-app">
       <header class="studio-header">
         <div class="header-left">
-          <span class="wordmark">BREAKFRAME</span>
+          <a class="wordmark" href="/" aria-label="BREAKFRAME home">
+            <svg class="wordmark-logo" viewBox="0 0 48 48" fill="none" aria-hidden="true"><path d="M29 7H13a6 6 0 0 0-6 6v22a6 6 0 0 0 6 6h22a6 6 0 0 0 6-6V20" stroke="currentColor" stroke-width="4.2" stroke-linecap="round"/><path d="M16 32l9-9" stroke="currentColor" stroke-width="4.2" stroke-linecap="round"/><circle cx="37.5" cy="10.5" r="6.5" fill="currentColor"/></svg>
+            <span>BREAKFRAME</span>
+          </a>
           <span id="header-status-pill" class="header-status-pill" role="status" data-status="idle">
             <span class="header-status-dot" aria-hidden="true"></span>
             <span id="header-status-text">No clip</span>
@@ -22,7 +39,8 @@
 
         <div class="header-right">
           <span id="clip-meta-badge" class="clip-meta-badge" hidden></span>
-          <button type="button" class="new-clip-btn" id="project-tools-button" aria-expanded="false" aria-controls="project-tools" disabled>Project</button>
+          <button type="button" id="theme-toggle" class="theme-toggle" aria-pressed="false" aria-label="Switch to dark mode"></button>
+          <button type="button" class="new-clip-btn is-quiet" id="project-tools-button" aria-expanded="false" aria-controls="project-tools" disabled>Project</button>
           <label class="new-clip-btn">
             <span>New Clip</span>
             <input
@@ -54,6 +72,13 @@
             <h1 class="dropzone-title">Drop a video to begin</h1>
             <p class="dropzone-formats">MP4, MOV, or WebM</p>
             <button type="button" id="dropzone-cta" class="dropzone-cta" disabled>Choose Video</button>
+            <div id="dropzone-resume" class="dropzone-resume" hidden>
+              <span class="dropzone-resume-or">or continue where you left off</span>
+              <button type="button" id="dropzone-resume-btn" class="dropzone-resume-btn">
+                <span class="dropzone-resume-label">Resume</span>
+                <span id="dropzone-resume-name" class="dropzone-resume-name"></span>
+              </button>
+            </div>
             <p id="dropzone-error" class="dropzone-error" role="alert" hidden></p>
           </div>
         </section>

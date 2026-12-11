@@ -32,7 +32,7 @@ export function firstVotesByBrowser(session: VoteSession, votes: readonly RoomVo
 
 export function tallyRoomVotes(session: VoteSession, votes: readonly RoomVote[]): VoteResults {
   const earliest = firstVotesByBrowser(session, votes);
-  const counts = { RAW: 0, A: 0, B: 0, C: 0 };
+  const counts = { RAW: 0, A: 0, B: 0, C: 0, D: 0, E: 0 };
   for (const vote of earliest.values()) counts[vote.choice]++;
   const { projectId, voteSessionId, creativeRevision, fingerprint } = session.session;
   return { session: { projectId, voteSessionId, creativeRevision, fingerprint }, counts, totalVotes: earliest.size };

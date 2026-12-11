@@ -10,7 +10,7 @@
   background: var(--bg-panel);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-card);
-  box-shadow: 0 12px 32px #0007;
+  box-shadow: var(--shadow-float);
 }
 
 .studio-workflow-stack {
@@ -24,7 +24,8 @@
   padding: .85rem;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-card);
-  background: var(--bg-canvas);
+  background: var(--bg-panel);
+  box-shadow: var(--shadow-card);
 }
 
 .studio-workflow-card h2,
@@ -34,7 +35,9 @@
 }
 
 .studio-workflow-card h2 {
-  font-size: .9rem;
+  font-size: 1rem;
+  font-weight: 560;
+  letter-spacing: -0.02em;
 }
 
 .studio-workflow-note {
@@ -67,9 +70,53 @@
   text-decoration: none;
 }
 
+.studio-workflow-card select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 2rem;
+  background-image: var(--select-chevron);
+  background-repeat: no-repeat;
+  background-position: right .7rem center;
+  background-size: 12px 12px;
+}
+
+/* Project popover: one surface, sections divided by rules — no cards in cards */
+.studio-project-tools .studio-workflow-card {
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.studio-project-tools .bf-capture-panel.bf-capture-inline {
+  margin-top: .4rem;
+  padding: 1rem 0 0;
+  border: none;
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.studio-project-tools .bf-capture-inline h2 {
+  font-size: 1rem;
+  letter-spacing: -0.02em;
+}
+
+.studio-project-tools .bf-capture-inline .bf-capture-status {
+  font-size: .85rem;
+}
+
 .studio-workflow-card button,
 .studio-workflow-card select {
   cursor: pointer;
+}
+
+.studio-workflow-card button:hover:not(:disabled),
+.studio-workflow-card a:hover {
+  background: var(--bg-control-hover);
+  border-color: var(--border-strong);
 }
 
 .studio-workflow-card button:disabled {
@@ -91,6 +138,10 @@
 
 .studio-login h1 {
   margin: 0;
+  font-size: clamp(1.65rem, 6vw, 2.2rem);
+  font-weight: 560;
+  letter-spacing: -0.035em;
+  line-height: 1.1;
 }
 
 .studio-login form,
@@ -105,13 +156,32 @@
   padding: .6rem .75rem;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-control);
-  background: var(--bg-control);
+  background: var(--bg-raised);
   color: var(--text-primary);
   font: inherit;
 }
 
+.studio-login input:focus {
+  outline: none;
+  border-color: var(--ink);
+  box-shadow: var(--focus-glow);
+}
+
 .studio-login button {
   min-height: 44px;
+}
+
+.studio-login button[type="submit"],
+.studio-login form button:last-child {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--on-ink);
+}
+
+.studio-login button[type="submit"]:hover:not(:disabled),
+.studio-login form button:last-child:hover:not(:disabled) {
+  background: var(--ink-hover);
+  border-color: var(--ink-hover);
 }
 
 .studio-login a {

@@ -7,7 +7,9 @@ import type {
 } from '../utils/breakframeEngine';
 
 export type VariantId = VariantSlot;
-export type VariantIndex = '01' | '02' | '03';
+export type VariantIndex = '01' | '02' | '03' | '04' | '05';
+/** One ballot cut per look: A–E. */
+export type StudioVariants = [StudioVariant, StudioVariant, StudioVariant, StudioVariant, StudioVariant];
 export type { StylePreset };
 export type AnalysisStep = 'loading' | 'detecting' | 'rendering' | 'ready';
 
@@ -40,11 +42,11 @@ export const PALETTES: readonly ColorPalette[] = [
   { id: 'lavender', primaryHex: '#E2D4F8', accentHex: '#F0E8FC', swatchHex: '#E2D4F8' },
 ] as const;
 
-export const MOTION_HOOKS: Record<MotionType, readonly [string, string, string]> = {
-  aerial: ['SKY HIGH', 'WEIGHTLESS', 'ABOVE IT ALL'],
-  strike: ['DIRECT HIT', 'PURE FORCE', 'CONTACT'],
-  drop: ['CLEAN DROP', 'LOCKED IN', 'TOUCHDOWN'],
-  burst: ['BREAKPOINT', 'FULL SEND', 'IMPACT'],
+export const MOTION_HOOKS: Record<MotionType, readonly [string, string, string, string, string]> = {
+  aerial: ['SKY HIGH', 'WEIGHTLESS', 'ABOVE IT ALL', 'HANG TIME', 'LIFT OFF'],
+  strike: ['DIRECT HIT', 'PURE FORCE', 'CONTACT', 'KNOCKOUT', 'NO MERCY'],
+  drop: ['CLEAN DROP', 'LOCKED IN', 'TOUCHDOWN', 'STUCK IT', 'GRAVITY WINS'],
+  burst: ['BREAKPOINT', 'FULL SEND', 'IMPACT', 'ALL GAS', 'LIGHTS OUT'],
 };
 
 export const STUDIO_LOOK: BrandLook = {
@@ -86,7 +88,7 @@ export interface StudioState {
   detectedPeaks: readonly ImpactPoint[] | null;
   selectedPeakIndex: number;
   activeVariantId: VariantId;
-  variants: [StudioVariant, StudioVariant, StudioVariant];
+  variants: StudioVariants;
   lookPreview: LookPreview | null;
   isPlaying: boolean;
   isMuted: boolean;
@@ -110,7 +112,7 @@ export interface StudioState {
   errorMessage: string | null;
 }
 
-export function createDefaultVariants(): [StudioVariant, StudioVariant, StudioVariant] {
+export function createDefaultVariants(): StudioVariants {
   const presetCopy = (sfx: string): GuardedCopy => ({
     draftSfx: sfx, finalSfx: sfx, wasBlocked: false, blockedReason: null,
   });
@@ -143,6 +145,24 @@ export function createDefaultVariants(): [StudioVariant, StudioVariant, StudioVa
       copy: presetCopy('CONTACT'),
       directorNote: null,
     },
+    {
+      id: 'D',
+      index: '04',
+      label: STYLE_LABELS.oil_paint,
+      stylePreset: 'oil_paint',
+      freezeOffsetSec: -0.05,
+      copy: presetCopy('KNOCKOUT'),
+      directorNote: null,
+    },
+    {
+      id: 'E',
+      index: '05',
+      label: STYLE_LABELS.retro_comic,
+      stylePreset: 'retro_comic',
+      freezeOffsetSec: 0.02,
+      copy: presetCopy('NO MERCY'),
+      directorNote: null,
+    },
   ];
 }
 
@@ -165,7 +185,7 @@ export function createInitialState(): StudioState {
     variants: createDefaultVariants(),
     lookPreview: null,
     isPlaying: false,
-    isMuted: true,
+    isMuted: false,
     isComparingRaw: false,
     compareSplit: 0.5,
     showSafeZones: false,
@@ -283,7 +303,7 @@ export function createStudioStore(): StudioStore {
       const prevState = state;
       const nextVariants = prevState.variants.map((variant) =>
         variant.id === id ? { ...variant, ...patch } : variant,
-      ) as [StudioVariant, StudioVariant, StudioVariant];
+      ) as StudioVariants;
       state = { ...prevState, variants: nextVariants };
       notify(prevState);
     },

@@ -5,6 +5,7 @@
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-card);
   background: var(--bg-panel);
+  box-shadow: var(--shadow-card);
 }
 
 .breakframe-results-modes {
@@ -14,13 +15,14 @@
 }
 
 .breakframe-results-modes button {
-  border-radius: var(--radius-pill);
+  border-radius: 10px;
 }
 
-.breakframe-results-modes button[aria-pressed='true'] {
-  border-color: var(--pastel-peach);
-  background: var(--pastel-peach);
-  color: var(--text-on-pastel);
+.breakframe-results-modes button[aria-pressed='true'],
+.breakframe-results-modes button[aria-pressed='true']:hover:not(:disabled) {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--on-ink);
 }
 
 .breakframe-director-card p,
@@ -37,16 +39,16 @@
 
 .breakframe-results .breakframe-demo-label {
   margin: 0;
-  color: var(--pastel-lavender);
+  color: var(--accent-lavender-text);
   font-weight: 600;
 }
 
 .breakframe-audience .breakframe-audience-highlight {
-  color: var(--pastel-mint);
+  color: var(--accent-mint-text);
 }
 
 .breakframe-audience p[data-error='true'] {
-  color: var(--pastel-rose);
+  color: var(--accent-rose-text);
 }
 
 .breakframe-audience button {
@@ -90,5 +92,10 @@
 }
 
 .breakframe-audience-tally [data-leader='true'] .breakframe-audience-track span {
-  background: var(--pastel-mint);
+  background: var(--ink);
+}
+
+/* Six tally rows (RAW + A–E) stay compact. */
+.breakframe-audience-tally {
+  gap: 6px;
 }

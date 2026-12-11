@@ -1,4 +1,4 @@
-export const VARIANT_SLOTS = ['A', 'B', 'C'] as const;
+export const VARIANT_SLOTS = ['A', 'B', 'C', 'D', 'E'] as const;
 export type VariantSlot = (typeof VARIANT_SLOTS)[number];
 
 export const LOOK_PRESETS = ['black_ink', 'manga_impact', 'painted_cel', 'oil_paint', 'retro_comic'] as const;
@@ -207,7 +207,7 @@ export async function fingerprintCreative(project: CreativeProject): Promise<Cre
   const { creative } = project;
   const { analysis, look } = creative;
   const payload: unknown[] = [
-    'breakframe-creative-v1',
+    'breakframe-creative-v2',
     project.projectId,
     project.clipRevision,
     project.clip.assetId,

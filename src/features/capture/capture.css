@@ -6,10 +6,18 @@
   margin: clamp(2rem, 12vh, 7rem) auto;
   padding: clamp(1.25rem, 5vw, 2rem);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-card);
+  border-radius: 24px;
   background: var(--bg-panel);
+  box-shadow: var(--shadow-card);
   color: var(--text-primary);
   font-family: var(--font-sans);
+}
+
+.bf-capture-panel h1,
+.bf-capture-panel h2 {
+  font-weight: 560;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
 }
 
 .bf-capture-panel h1,
@@ -40,14 +48,21 @@
   background: var(--bg-control);
   color: var(--text-primary);
   font: inherit;
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
 }
 
 .bf-capture-panel button:first-child,
 .bf-capture-panel button:last-child:not([hidden]) {
-  background: var(--pastel-peach);
-  color: var(--text-on-pastel);
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--on-ink);
+}
+
+.bf-capture-panel button:first-child:hover:not(:disabled),
+.bf-capture-panel button:last-child:not([hidden]):hover:not(:disabled) {
+  background: var(--ink-hover);
+  border-color: var(--ink-hover);
 }
 
 .bf-capture-panel button:disabled {
@@ -59,6 +74,7 @@
   width: auto;
   margin: 0;
   padding: 1rem;
+  border-radius: var(--radius-card);
 }
 
 .bf-capture-share {
@@ -74,6 +90,12 @@
   image-rendering: pixelated;
 }
 
+.bf-capture-share canvas {
+  padding: 8px;
+  background: #FFFFFF;
+  border: 1px solid var(--border-subtle);
+}
+
 .bf-capture-share a {
-  color: var(--pastel-sky);
+  color: var(--accent-sky-text);
 }

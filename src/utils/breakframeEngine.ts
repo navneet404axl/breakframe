@@ -9,7 +9,7 @@ export interface ImpactPoint {
 }
 
 export interface VariantRenderConfig extends ImpactPoint {
-  slot: 'A' | 'B' | 'C';
+  slot: 'A' | 'B' | 'C' | 'D' | 'E';
   stylePreset: 'black_ink' | 'manga_impact' | 'painted_cel' | 'oil_paint' | 'retro_comic' | 'neon_pulse' | 'halftone_comic';
   freezeOffsetSec: number; // e.g., -0.10, 0.00, 0.04
   impactPeaks?: readonly ImpactPoint[]; // Main freeze first. An empty list plays without an effect.

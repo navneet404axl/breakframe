@@ -29,7 +29,7 @@ const edits = {
   director: null,
   showSafeZones: false,
   showWatermark: false,
-  variants: { A: makeVariant('A', 'EASY MONEY!'), B: makeVariant('B', 'GO!'), C: makeVariant('C', 'POWER UP!') },
+  variants: { A: makeVariant('A', 'EASY MONEY!'), B: makeVariant('B', 'GO!'), C: makeVariant('C', 'POWER UP!'), D: makeVariant('D', 'LOCKED IN'), E: makeVariant('E', 'LIFT OFF') },
 };
 const guardrails = {
   reviewCopy(draftSfx) {
@@ -92,7 +92,7 @@ test('rejects forged copy, invalid slots, invalid offsets and stale mutations', 
   assert.equal((await server.saveCreative('creator-2', input)).error.code, 'not_found');
   assert.equal((await server.saveCreative(creatorId, { ...input, expected: { ...project, clipRevision: 0 } })).error.code, 'stale_revision');
   for (const variants of [
-    { ...edits.variants, D: makeVariant('D', 'EXTRA') },
+    { ...edits.variants, F: makeVariant('F', 'EXTRA') },
     { ...edits.variants, A: { ...edits.variants.A, slot: 'B' } },
     { ...edits.variants, A: { ...edits.variants.A, freezeOffsetSec: 3 } },
     { ...edits.variants, A: { ...edits.variants.A, copy: { finalSfx: 'FORGED' } } },
@@ -156,15 +156,17 @@ test('stores new looks in the existing ballot slots and reads legacy looks along
         A: { ...edits.variants.A, stylePreset },
         B: { ...edits.variants.B, stylePreset: 'neon_pulse' },
         C: edits.variants.C,
+        D: edits.variants.D,
+        E: edits.variants.E,
       },
     };
     const saved = await server.saveCreative(creatorId, { expected: current, requestId: stylePreset, creative });
     assert.equal(saved.status, 'ready');
     current = saved.value;
     const reloaded = await server.getProject(creatorId, { projectId: current.projectId });
-    assert.deepEqual(Object.keys(reloaded.value.creative.variants), ['A', 'B', 'C']);
+    assert.deepEqual(Object.keys(reloaded.value.creative.variants), ['A', 'B', 'C', 'D', 'E']);
     assert.deepEqual(Object.values(reloaded.value.creative.variants).map((cut) => cut.stylePreset),
-      [stylePreset, 'neon_pulse', 'halftone_comic']);
+      [stylePreset, 'neon_pulse', 'halftone_comic', 'halftone_comic', 'halftone_comic']);
   }
 });
 

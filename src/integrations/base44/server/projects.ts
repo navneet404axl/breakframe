@@ -275,6 +275,8 @@ export function createProjectServer(
             A: reviewVariant(edits.variants.A, kit),
             B: reviewVariant(edits.variants.B, kit),
             C: reviewVariant(edits.variants.C, kit),
+            D: reviewVariant(edits.variants.D, kit),
+            E: reviewVariant(edits.variants.E, kit),
           },
         };
         const next: Project = {

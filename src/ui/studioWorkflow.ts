@@ -177,6 +177,11 @@ export function mountStudioWorkflow({ store, projectTools, projectButton, inspec
     toggleTools(false);
     projectButton.focus();
   });
+  document.addEventListener('pointerdown', (event) => {
+    if (projectTools.hidden || !(event.target instanceof Node)) return;
+    if (projectTools.contains(event.target) || projectButton.contains(event.target)) return;
+    toggleTools(false);
+  });
   kitSelect.addEventListener('change', write(selectKit));
 
   function button(text: string, onClick: () => void) {
@@ -722,8 +727,37 @@ export function mountStudioWorkflow({ store, projectTools, projectButton, inspec
     const active = scope;
     await connection;
     if (active !== scope || !connected) { render(); return; }
-    const id = url.searchParams.get('project') ?? storageRead(projectKey);
+    const linked = url.searchParams.get('project');
+    const id = linked ?? storageRead(projectKey);
     if (!id || (live === id.startsWith('local-'))) { render(); return; }
+    // A shared ?project= link opens straight into that project. Otherwise the
+    // studio starts on the upload screen and offers the last project to resume.
+    if (!linked) { await offerResume(id, active); render(); return; }
+    await restoreProject(id, active);
+  }
+
+  async function offerResume(id: string, active: AbortController) {
+    const resume = document.querySelector<HTMLElement>('#dropzone-resume');
+    const resumeButton = document.querySelector<HTMLButtonElement>('#dropzone-resume-btn');
+    const resumeName = document.querySelector<HTMLElement>('#dropzone-resume-name');
+    if (!resume || !resumeButton || !resumeName) return;
+    try {
+      const result = await services.projects.getProject(id, { signal: active.signal });
+      if (active !== scope || result.status !== 'ready' || !result.value.clip) return;
+      resumeName.textContent = result.value.clip.fileName;
+      resume.hidden = false;
+      resumeButton.onclick = (event) => {
+        event.stopPropagation();
+        resume.hidden = true;
+        void restoreProject(id, scope);
+      };
+    } catch {
+      // No resumable project; the upload screen stays as it is.
+    }
+  }
+
+  async function restoreProject(id: string, active: AbortController) {
+    if (active !== scope) return;
     loading = true;
     saveStatus.textContent = 'Restoring saved project…';
     render();

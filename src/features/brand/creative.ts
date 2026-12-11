@@ -35,6 +35,8 @@ export function guardCreativeEdits(edits: CreativeEdits, kit: BrandKit): Creativ
       A: guardVariant(edits.variants.A, kit),
       B: guardVariant(edits.variants.B, kit),
       C: guardVariant(edits.variants.C, kit),
+      D: guardVariant(edits.variants.D, kit),
+      E: guardVariant(edits.variants.E, kit),
     },
   };
 }

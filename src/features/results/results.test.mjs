@@ -7,7 +7,7 @@ import { ballotForCreative, summarizeAudience } from './summary.ts';
 
 const ref = { projectId: 'project', voteSessionId: 'one', creativeRevision: 2, fingerprint: 'sha256:' + '0'.repeat(64) };
 const empty = (session) => ({
-  status: 'ready', value: { session, counts: { RAW: 0, A: 0, B: 0, C: 0 }, totalVotes: 0 },
+  status: 'ready', value: { session, counts: { RAW: 0, A: 0, B: 0, C: 0, D: 0, E: 0 }, totalVotes: 0 },
 });
 
 test('results correlate to the approved displayed creative and handle zero votes and ties', () => {
@@ -17,10 +17,10 @@ test('results correlate to the approved displayed creative and handle zero votes
   assert.equal(ballotForCreative({ ...ref, fingerprint: null }, ballot), null);
   assert.equal(ballotForCreative({ ...ref, fingerprint: 'sha256:' + '1'.repeat(64) }, ballot), null);
   assert.deepEqual(summarizeAudience(empty(ref).value), {
-    leaders: [], preference: { RAW: 0, A: 0, B: 0, C: 0 },
+    leaders: [], preference: { RAW: 0, A: 0, B: 0, C: 0, D: 0, E: 0 },
   });
-  assert.deepEqual(summarizeAudience({ session: ref, counts: { RAW: 2, A: 1, B: 2, C: 0 }, totalVotes: 5 }), {
-    leaders: ['RAW', 'B'], preference: { RAW: 0.4, A: 0.2, B: 0.4, C: 0 },
+  assert.deepEqual(summarizeAudience({ session: ref, counts: { RAW: 2, A: 1, B: 2, C: 0, D: 0, E: 0 }, totalVotes: 5 }), {
+    leaders: ['RAW', 'B'], preference: { RAW: 0.4, A: 0.2, B: 0.4, C: 0, D: 0, E: 0 },
   });
 });
 

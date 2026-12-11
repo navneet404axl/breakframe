@@ -19,10 +19,13 @@ export function summarizeAudience(results: VoteResults): {
   readonly preference: Readonly<Record<VoteChoice, number>>;
 } {
   const { counts, totalVotes } = results;
-  const maximum = Math.max(counts.RAW, counts.A, counts.B, counts.C);
+  const maximum = Math.max(...VOTE_CHOICES.map((choice) => counts[choice]));
   const ratio = (count: number) => totalVotes > 0 ? count / totalVotes : 0;
   return {
     leaders: maximum > 0 ? VOTE_CHOICES.filter((choice) => counts[choice] === maximum) : [],
-    preference: { RAW: ratio(counts.RAW), A: ratio(counts.A), B: ratio(counts.B), C: ratio(counts.C) },
+    preference: {
+      RAW: ratio(counts.RAW), A: ratio(counts.A), B: ratio(counts.B),
+      C: ratio(counts.C), D: ratio(counts.D), E: ratio(counts.E),
+    },
   };
 }

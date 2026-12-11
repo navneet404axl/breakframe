@@ -25,7 +25,7 @@ export interface ResultsOptions {
 }
 
 const PERCENT = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 });
-const CHOICE_LABELS: Readonly<Record<VoteChoice, string>> = { RAW: 'Raw', A: 'A', B: 'B', C: 'C' };
+const CHOICE_LABELS: Readonly<Record<VoteChoice, string>> = { RAW: 'Raw', A: 'A', B: 'B', C: 'C', D: 'D', E: 'E' };
 
 export function mountResults(host: HTMLElement, { service, publicOrigin }: ResultsOptions) {
   const events = new AbortController();

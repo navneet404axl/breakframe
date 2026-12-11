@@ -80,14 +80,15 @@ export function readVoteResults(value: unknown): VoteResults | null {
   if (!isRecord(value) || !isRecord(value.counts)) return null;
   const session = readVoteSessionRef(value.session);
   const { counts, totalVotes } = value;
-  const { RAW, A, B, C } = counts;
+  const { RAW, A, B, C, D, E } = counts;
   if (
     !session || Object.keys(counts).length !== VOTE_CHOICES.length
     || !isNonNegativeInteger(RAW) || !isNonNegativeInteger(A)
     || !isNonNegativeInteger(B) || !isNonNegativeInteger(C)
-    || !isNonNegativeInteger(totalVotes) || RAW + A + B + C !== totalVotes
+    || !isNonNegativeInteger(D) || !isNonNegativeInteger(E)
+    || !isNonNegativeInteger(totalVotes) || RAW + A + B + C + D + E !== totalVotes
   ) return null;
-  return { session, counts: { RAW, A, B, C }, totalVotes };
+  return { session, counts: { RAW, A, B, C, D, E }, totalVotes };
 }
 
 export function voteFailure(code: ServiceError['code'], message: string): ServiceResult<never> {

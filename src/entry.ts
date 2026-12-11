@@ -1,16 +1,35 @@
 import './ui/workflow.css';
+import { initTheme, mountFloatingThemeToggle, mountThemeToggle } from './ui/theme';
 
 const url = new URL(location.href);
 const studio = document.querySelector<HTMLElement>('.studio-app')!;
 const route = document.querySelector<HTMLElement>('#route-mount')!;
+const isLanding = url.pathname === '/' && !url.search;
+
+// The landing page keeps its fixed light art direction; every app route themes.
+if (!isLanding) {
+  initTheme();
+  const headerToggle = document.querySelector<HTMLButtonElement>('#theme-toggle');
+  if (headerToggle) mountThemeToggle(headerToggle);
+}
 
 function showRoute() {
   studio.hidden = true;
   route.hidden = false;
+  if (!document.querySelector('.theme-toggle-floating')) mountFloatingThemeToggle();
 }
 
 async function start() {
-  if (/^\/login\/?$/.test(url.pathname)) {
+  if (isLanding) {
+    studio.hidden = true;
+    route.hidden = true;
+    const landing = document.createElement('div');
+    landing.className = 'bf-land';
+    landing.id = 'top';
+    document.body.prepend(landing);
+    const { mountLanding } = await import('./landing/landing');
+    mountLanding(landing);
+  } else if (/^\/login\/?$/.test(url.pathname)) {
     showRoute();
     const [{ mountCreatorLogin }, { liveServices }] = await Promise.all([
       import('./integrations/base44/creatorLogin'), import('./integrations/base44/browser'),

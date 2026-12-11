@@ -75,7 +75,7 @@ test('uses guarded existing local presets without model metadata', () => {
   assert.equal(result.mode, 'local');
   assert.match(result.label, /local/i);
   assert.equal(result.creative.director, null);
-  assert.deepEqual(Object.keys(result.creative.variants), ['A', 'B', 'C']);
+  assert.deepEqual(Object.keys(result.creative.variants), ['A', 'B', 'C', 'D', 'E']);
   assert.equal(result.edits.variants.B.draftSfx, 'FULL SEND');
   assert.equal(result.creative.variants.B.copy.finalSfx, 'CLUTCH!');
   assert.ok(Object.values(result.creative.variants).every((item) => item.directorsNote === null));

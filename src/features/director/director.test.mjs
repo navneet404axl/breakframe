@@ -36,7 +36,7 @@ const intent = { basis, targetKit, analysis, frameJpegBase64: jpeg, editVersion:
 const variant = { stylePreset: 'black_ink', freezeOffsetSec: -0.10, draftSfx: 'E@SY M0N3Y', directorsNote: 'Hold the peak.' };
 const output = {
   detectedAction: 'Landing', recommendedSlot: 'B', aiScore: 83, winnerRationale: 'B reveals the impact.',
-  variants: { A: variant, B: { ...variant, stylePreset: 'neon_pulse' }, C: { ...variant, stylePreset: 'halftone_comic' } },
+  variants: { A: variant, B: { ...variant, stylePreset: 'neon_pulse' }, C: { ...variant, stylePreset: 'halftone_comic' }, D: { ...variant, stylePreset: 'neon_pulse' }, E: variant },
 };
 
 function ready(request, recommendation = output) {
@@ -154,7 +154,7 @@ test('projects only the allowed request fields and checks every AI variant', asy
     { ...output, recommendedSlot: 'RAW' },
     { ...output, winnerRationale: '' },
     { ...output, variants: { A: variant, B: variant } },
-    { ...output, variants: { ...output.variants, D: variant } },
+    { ...output, variants: { ...output.variants, F: variant } },
     { ...output, variants: { ...output.variants, A: { ...variant, stylePreset: 'unknown' } } },
     { ...output, variants: { ...output.variants, A: { ...variant, freezeOffsetSec: 0.05 } } },
     { ...output, variants: { ...output.variants, A: { ...variant, directorsNote: ' ' } } },
@@ -263,7 +263,7 @@ test('hosted adapter stages one private image and sends only narrow model contex
       InvokeLLM: async (params) => {
         calls.push('model');
         assert.deepEqual(params.file_urls, ['https://example.test/signed-peak-preview']);
-        assert.deepEqual(params.response_json_schema.properties.variants.required, ['A', 'B', 'C']);
+        assert.deepEqual(params.response_json_schema.properties.variants.required, ['A', 'B', 'C', 'D', 'E']);
         assert.deepEqual(params.response_json_schema.properties.variants.properties.A.properties.stylePreset.enum,
           ['black_ink', 'neon_pulse', 'halftone_comic']);
         assert.match(params.prompt, /"motionType":"drop"/);

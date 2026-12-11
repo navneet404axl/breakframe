@@ -1,0 +1,61 @@
+/* Compact cut cards: five A–E cards fit in the rail without scrolling past the fold. */
+.inspector-rail .variant-cards {
+  gap: 6px;
+}
+
+.inspector-rail .variant-card {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px 8px 8px;
+}
+
+.inspector-rail .variant-card-select {
+  flex: 1;
+  min-width: 0;
+  grid-template-columns: 36px minmax(0, 1fr);
+  gap: 10px;
+}
+
+.inspector-rail .variant-thumb-box {
+  width: 36px;
+  height: 58px;
+  border-radius: 7px;
+}
+
+.inspector-rail .variant-meta {
+  gap: 2px;
+}
+
+.inspector-rail .variant-name {
+  font-size: 14px;
+}
+
+.inspector-rail .variant-index,
+.inspector-rail .variant-offset {
+  font-size: 12px;
+}
+
+.inspector-rail .variant-hook-preview {
+  font-size: 12px;
+}
+
+.inspector-rail .variant-card-footer {
+  flex: none;
+  flex-direction: column-reverse;
+  align-items: stretch;
+  gap: 4px;
+  width: 72px;
+}
+
+.inspector-rail .variant-card-footer .variant-export-btn {
+  flex: none;
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.inspector-rail .variant-card-footer .variant-progress-track {
+  flex: none;
+  height: 3px;
+}

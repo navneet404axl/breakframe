@@ -13,6 +13,7 @@ import {
   type DirectorSummary,
   type FreezeOffsetSec,
   type StylePreset,
+  type VariantSlot,
   type VariantSlots,
 } from './project.ts';
 
@@ -85,10 +86,15 @@ export function validateDirectorOutput(value: unknown): ValidatedDirectorOutput 
     return null;
   }
 
-  const A = readDirectorVariant(variants.A);
-  const B = readDirectorVariant(variants.B);
-  const C = readDirectorVariant(variants.C);
-  if (!A || !B || !C) return null;
+  const read: Partial<Record<VariantSlot, DirectorVariant>> = {};
+  for (const slot of VARIANT_SLOTS) {
+    const variant = readDirectorVariant(variants[slot]);
+    if (!variant) return null;
+    read[slot] = variant;
+  }
 
-  return { detectedAction, recommendedSlot, aiScore, winnerRationale, variants: { A, B, C } };
+  return {
+    detectedAction, recommendedSlot, aiScore, winnerRationale,
+    variants: read as VariantSlots<DirectorVariant>,
+  };
 }

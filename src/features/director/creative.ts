@@ -31,6 +31,8 @@ export function buildDirectedCreative(base: CreativeBase, response: DirectorResp
       A: { slot: 'A', ...variants.A },
       B: { slot: 'B', ...variants.B },
       C: { slot: 'C', ...variants.C },
+      D: { slot: 'D', ...variants.D },
+      E: { slot: 'E', ...variants.E },
     },
   };
   return { mode: 'live', label: 'AI director', edits, creative: guardCreativeEdits(edits, kit) };
@@ -53,7 +55,7 @@ export function buildLocalCreative(base: CreativeBase, kit: BrandKit): DirectorD
   const { motionType } = base.analysis;
   const hooks = Object.hasOwn(MOTION_HOOKS, motionType)
     ? MOTION_HOOKS[motionType as keyof typeof MOTION_HOOKS] : MOTION_HOOKS.burst;
-  const [presetA, presetB, presetC] = createDefaultVariants();
+  const [presetA, presetB, presetC, presetD, presetE] = createDefaultVariants();
   const edits: CreativeEdits = {
     ...base,
     director: null,
@@ -61,6 +63,8 @@ export function buildLocalCreative(base: CreativeBase, kit: BrandKit): DirectorD
       A: localVariant('A', presetA, hooks[0]),
       B: localVariant('B', presetB, hooks[1]),
       C: localVariant('C', presetC, hooks[2]),
+      D: localVariant('D', presetD, hooks[3]),
+      E: localVariant('E', presetE, hooks[4]),
     },
   };
   return { mode: 'local', label: 'Local motion presets', edits, creative: guardCreativeEdits(edits, kit) };

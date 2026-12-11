@@ -8,10 +8,13 @@ import {
   type StudioVariant,
   type VariantId,
 } from './state';
+import { LOOK_PRESETS, type LookPreset } from '../../backend/base44/shared/contracts/project.ts';
 
 export interface InspectorRailHandle {
   destroy: () => void;
   extras: HTMLElement;
+  /** Shows the active cut's hero frame rendered in one look; null clears it. */
+  setLookThumbnail: (look: LookPreset, dataUrl: string | null) => void;
 }
 
 export interface InspectorRailCallbacks {
@@ -22,6 +25,7 @@ export interface InspectorRailCallbacks {
   onExportVariant: (id: VariantId) => void;
   onExportLook: () => void;
   onApplyLook: () => void;
+  onPreviewLook: (look: LookPreset) => void;
 }
 
 interface VariantCardRefs {
@@ -121,7 +125,8 @@ function createVariantCard(
   const exportBtn = document.createElement('button');
   exportBtn.type = 'button';
   exportBtn.className = 'variant-export-btn';
-  exportBtn.textContent = 'Export WebM';
+  exportBtn.textContent = 'Export';
+  exportBtn.setAttribute('aria-label', `Export cut ${variant.id} as WebM`);
   exportBtn.addEventListener('click', () => {
     callbacks.onExportVariant(variant.id);
   });
@@ -198,7 +203,7 @@ function updateVariantCard(refs: VariantCardRefs, variant: StudioVariant, isActi
 
       refs.exportPctSpan.textContent = `${pct}%`;
       if (refs.lastExporting !== true) {
-        refs.exportBtn.replaceChildren(document.createTextNode('Rendering · '), refs.exportPctSpan);
+        refs.exportBtn.replaceChildren(refs.exportPctSpan);
       }
     }
   } else if (refs.lastExporting !== false || refs.lastReady !== isReady) {
@@ -213,7 +218,7 @@ function updateVariantCard(refs: VariantCardRefs, variant: StudioVariant, isActi
     } else {
       refs.exportBtn.removeAttribute('data-ready');
     }
-    refs.exportBtn.textContent = 'Export WebM';
+    refs.exportBtn.textContent = 'Export';
   }
 
   refs.lastExporting = isExporting;
@@ -288,6 +293,40 @@ export function mountInspectorRail(
 
   variantsSection.append(variantsHeading, cardsContainer);
 
+  // Looks: the active cut's hero frame in all five looks, side by side.
+  const looksSection = document.createElement('section');
+  looksSection.className = 'rail-section';
+  const looksHeading = document.createElement('div');
+  looksHeading.className = 'rail-heading';
+  const looksTitle = document.createElement('span');
+  looksHeading.append(looksTitle);
+  const looksGrid = document.createElement('div');
+  looksGrid.className = 'look-grid';
+  looksGrid.setAttribute('role', 'group');
+  const lookTiles = new Map<LookPreset, { tile: HTMLButtonElement; img: HTMLImageElement; tag: HTMLElement }>();
+  for (const look of LOOK_PRESETS) {
+    const tile = document.createElement('button');
+    tile.type = 'button';
+    tile.className = 'look-tile';
+    tile.setAttribute('aria-pressed', 'false');
+    const frame = document.createElement('span');
+    frame.className = 'look-tile-frame';
+    const img = document.createElement('img');
+    img.alt = '';
+    img.hidden = true;
+    const tag = document.createElement('span');
+    tag.className = 'look-tile-tag';
+    frame.append(img, tag);
+    const name = document.createElement('span');
+    name.className = 'look-tile-name';
+    name.textContent = STYLE_LABELS[look];
+    tile.append(frame, name);
+    tile.addEventListener('click', () => callbacks.onPreviewLook(look));
+    lookTiles.set(look, { tile, img, tag });
+    looksGrid.append(tile);
+  }
+  looksSection.append(looksHeading, looksGrid);
+
   // Section 2: Controls Card
   const controlsSection = document.createElement('section');
   controlsSection.className = 'rail-section';
@@ -348,6 +387,7 @@ export function mountInspectorRail(
   kitSwatch.type = 'button';
   kitSwatch.className = 'palette-swatch';
   kitSwatch.setAttribute('aria-label', 'Brand kit colors');
+  kitSwatch.dataset.label = 'Kit';
   kitSwatch.addEventListener('click', () => callbacks.onPaletteChange('kit'));
   swatchButtons.set('kit', kitSwatch);
   swatchesRow.append(kitSwatch);
@@ -356,6 +396,7 @@ export function mountInspectorRail(
     swatchBtn.type = 'button';
     swatchBtn.className = 'palette-swatch';
     swatchBtn.dataset.paletteId = palette.id;
+    swatchBtn.dataset.label = palette.id.charAt(0).toUpperCase() + palette.id.slice(1);
     swatchBtn.setAttribute('aria-label', formatPaletteAriaLabel(palette.id));
     swatchBtn.setAttribute('aria-pressed', 'false');
     swatchBtn.style.setProperty('--swatch-color', palette.swatchHex);
@@ -399,7 +440,7 @@ export function mountInspectorRail(
   controlsSection.append(controlsHeading, controlsCard);
   const extras = document.createElement('div');
   extras.className = 'studio-workflow-stack';
-  rail.append(lookSection, variantsSection, controlsSection, extras);
+  rail.append(looksSection, lookSection, variantsSection, controlsSection, extras);
   container.append(rail);
 
   let lastSyncedVariantId: VariantId | null = null;
@@ -414,6 +455,19 @@ export function mountInspectorRail(
 
     const activeVariant = getActiveVariant(state);
     const look = state.lookPreview;
+    const looksText = `Looks for cut ${activeVariant.id}`;
+    if (looksTitle.textContent !== looksText) looksTitle.textContent = looksText;
+    looksGrid.setAttribute('aria-label', looksText);
+    const shown = look?.stylePreset ?? activeVariant.stylePreset;
+    for (const [preset, refs] of lookTiles) {
+      const inCut = preset === activeVariant.stylePreset;
+      refs.tile.setAttribute('aria-pressed', String(preset === shown));
+      refs.tile.dataset.inCut = String(inCut);
+      refs.tile.disabled = !state.video || state.isAnalyzing;
+      const tagText = inCut ? `In ${activeVariant.id}` : preset === shown ? 'Preview' : '';
+      if (refs.tag.textContent !== tagText) refs.tag.textContent = tagText;
+      refs.tag.hidden = !tagText;
+    }
     lookSection.hidden = !look;
     if (look) {
       const label = STYLE_LABELS[look.stylePreset];
@@ -464,6 +518,17 @@ export function mountInspectorRail(
 
   return {
     extras,
+    setLookThumbnail(preset, dataUrl) {
+      const refs = lookTiles.get(preset);
+      if (!refs) return;
+      if (dataUrl) {
+        if (refs.img.getAttribute('src') !== dataUrl) refs.img.src = dataUrl;
+        refs.img.hidden = false;
+      } else {
+        refs.img.removeAttribute('src');
+        refs.img.hidden = true;
+      }
+    },
     destroy() {
       unsubscribe();
       rail.remove();

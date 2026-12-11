@@ -3,8 +3,9 @@
   margin: max(32px, env(safe-area-inset-top)) auto 32px;
   padding: clamp(18px, 5vw, 32px);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-card);
+  border-radius: 24px;
   background: var(--bg-panel);
+  box-shadow: var(--shadow-card);
 }
 
 .breakframe-ballot .wordmark {
@@ -14,6 +15,8 @@
 .breakframe-ballot h1 {
   margin: 0;
   font-size: clamp(1.65rem, 6vw, 2.2rem);
+  font-weight: 560;
+  line-height: 1.1;
   letter-spacing: -0.035em;
 }
 
@@ -23,7 +26,7 @@
 }
 
 .breakframe-ballot-status[data-error='true'] {
-  color: var(--pastel-rose);
+  color: var(--accent-rose-text);
 }
 
 .breakframe-ballot form,
@@ -68,22 +71,32 @@
   display: grid;
   place-items: center;
   min-height: 56px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-control);
-  background: var(--bg-control);
+  background: var(--bg-raised);
   font-family: var(--font-mono);
   font-weight: 600;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.breakframe-ballot-choices label:hover span {
+  border-color: var(--ink);
 }
 
 .breakframe-ballot-choices input:checked + span,
 .breakframe-ballot .breakframe-ballot-submit {
-  border-color: var(--pastel-peach);
-  background: var(--pastel-peach);
-  color: var(--text-on-pastel);
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--on-ink);
+}
+
+.breakframe-ballot .breakframe-ballot-submit:hover:not(:disabled) {
+  border-color: var(--ink-hover);
+  background: var(--ink-hover);
 }
 
 .breakframe-ballot-choices input:focus-visible + span {
-  outline: 2px solid var(--pastel-peach);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
@@ -114,6 +127,9 @@
   height: 108px;
   image-rendering: pixelated;
   border-radius: 8px;
+  padding: 6px;
+  background: #FFFFFF;
+  border: 1px solid var(--border-subtle);
 }
 
 .breakframe-vote-share-controls {
@@ -123,7 +139,7 @@
 }
 
 .breakframe-vote-share a {
-  color: var(--pastel-sky);
+  color: var(--accent-sky-text);
 }
 
 .breakframe-vote-share-feedback {
@@ -134,4 +150,13 @@
 
 .breakframe-vote-share-feedback:empty {
   display: none;
+}
+
+/* Six choices (RAW + A–E) sit in a tidy 3 × 2 grid. */
+.breakframe-ballot .breakframe-ballot-choices {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.breakframe-ballot .breakframe-ballot-choices span {
+  min-height: 52px;
 }

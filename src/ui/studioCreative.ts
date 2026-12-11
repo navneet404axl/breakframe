@@ -14,7 +14,7 @@ function variantEdits<Slot extends VariantSlot>(slot: Slot, variant: StudioVaria
 }
 
 export function creativeEdits(state: StudioState): CreativeEdits {
-  const [a, b, c] = state.variants;
+  const [a, b, c, d, e] = state.variants;
   return {
     analysis: {
       peakTimeSec: state.peakTimeSec, impactX: state.impactX, impactY: state.impactY,
@@ -25,7 +25,10 @@ export function creativeEdits(state: StudioState): CreativeEdits {
     showSafeZones: state.showSafeZones,
     showWatermark: state.showWatermark,
     director: state.director,
-    variants: { A: variantEdits('A', a), B: variantEdits('B', b), C: variantEdits('C', c) },
+    variants: {
+      A: variantEdits('A', a), B: variantEdits('B', b), C: variantEdits('C', c),
+      D: variantEdits('D', d), E: variantEdits('E', e),
+    },
   };
 }
 
@@ -37,14 +40,17 @@ export function reviewStoredCreative(snapshot: CreativeSnapshot, kit: BrandKit, 
   return guardCreativeEdits({
     analysis: snapshot.analysis, look, director: snapshot.director, showSafeZones: snapshot.showSafeZones,
     showWatermark: snapshot.showWatermark,
-    variants: { A: draft(snapshot.variants.A), B: draft(snapshot.variants.B), C: draft(snapshot.variants.C) },
+    variants: {
+      A: draft(snapshot.variants.A), B: draft(snapshot.variants.B), C: draft(snapshot.variants.C),
+      D: draft(snapshot.variants.D), E: draft(snapshot.variants.E),
+    },
   }, kit);
 }
 
 export function studioCreativeFields(
   snapshot: CreativeSnapshot, previous: StudioState | null = null,
 ): Pick<StudioState, 'brandLook' | 'director' | 'variants' | 'peakTimeSec' | 'impactX' | 'impactY' | 'impactPeaks' | 'showSafeZones' | 'showWatermark'> {
-  const [a, b, c] = previous?.variants ?? createDefaultVariants();
+  const [a, b, c, d, e] = previous?.variants ?? createDefaultVariants();
   const { analysis, look, director, showSafeZones, showWatermark, variants } = snapshot;
   const updateVariant = (base: StudioVariant, next: HookVariant): StudioVariant => ({
     ...base, stylePreset: next.stylePreset, label: STYLE_LABELS[next.stylePreset], freezeOffsetSec: next.freezeOffsetSec,
@@ -54,7 +60,10 @@ export function studioCreativeFields(
     brandLook: look, director, showSafeZones, showWatermark,
     peakTimeSec: analysis.peakTimeSec, impactX: analysis.impactX, impactY: analysis.impactY,
     impactPeaks: analysis.impactPeaks ?? null,
-    variants: [updateVariant(a, variants.A), updateVariant(b, variants.B), updateVariant(c, variants.C)],
+    variants: [
+      updateVariant(a, variants.A), updateVariant(b, variants.B), updateVariant(c, variants.C),
+      updateVariant(d, variants.D), updateVariant(e, variants.E),
+    ],
   };
 }
 

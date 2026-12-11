@@ -4,7 +4,7 @@
   "properties": {
     "project_id": { "type": "string" },
     "creative_revision": { "type": "integer", "minimum": 0 },
-    "slot": { "type": "string", "enum": ["A", "B", "C"] },
+    "slot": { "type": "string", "enum": ["A", "B", "C", "D", "E"] },
     "variant": { "type": "object" }
   },
   "required": ["project_id", "creative_revision", "slot", "variant"],

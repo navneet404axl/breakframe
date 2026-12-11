@@ -27,7 +27,7 @@ test('validates exact session and count shape and projects public data', async (
         return ready({ status: 'open', session: { ...ref, ownerId: 'private' }, voterSessionId: 'private' });
       }
       if (endpoint === 'voting/submitVote') return ready({ session: { ...ref, creativeRevision: 3 }, choice: 'A' });
-      return ready({ session: ref, counts: { RAW: 1, A: 0, B: 0, C: 0 }, totalVotes: 0 });
+      return ready({ session: ref, counts: { RAW: 1, A: 0, B: 0, C: 0, D: 0, E: 0 }, totalVotes: 0 });
     },
   });
   const id = { projectId: ref.projectId, voteSessionId: ref.voteSessionId };
@@ -44,7 +44,7 @@ test('validates exact session and count shape and projects public data', async (
 test('decodes the recorded choice from vote receipts and rejects missing or invalid choices', async () => {
   const payloads = [
     { session: ref },
-    { session: ref, choice: 'D' },
+    { session: ref, choice: 'F' },
     { session: { ...ref, privateAsset: 'private' }, choice: 'RAW', voterSessionId: 'private' },
   ];
   const service = createVotingService({ async invoke() { return ready(payloads.shift()); } });
@@ -68,7 +68,7 @@ test('counts the earliest exact-session row per browser and excludes the closure
     entry('h', 'browser-4', 'RAW', 5, { ...ref, voteSessionId: 'other' }),
     entry('i', 'browser-4', 'RAW', 5, { ...ref, fingerprint: 'sha256:' + '0'.repeat(64) }),
   ];
-  const expected = { session: ref, counts: { RAW: 1, A: 1, B: 0, C: 0 }, totalVotes: 2 };
+  const expected = { session: ref, counts: { RAW: 1, A: 1, B: 0, C: 0, D: 0, E: 0 }, totalVotes: 2 };
   assert.deepEqual(tallyRoomVotes(session, votes), expected);
   assert.deepEqual(tallyRoomVotes(session, [...votes].reverse()), expected);
 });
@@ -147,12 +147,12 @@ test('server applies owner permissions, validates approval, and returns a minima
   fixture.enrichStoredSession({ ownerId: 'owner', privateAsset: 'private clip' });
   assert.deepEqual(await handlers.getBallot({ ...lookup, projectTitle: 'ignore this' }), ready({ session, status: 'open' }));
   assert.deepEqual(await handlers.getResults(session, 'owner'), ready({
-    session, counts: { RAW: 0, A: 0, B: 0, C: 0 }, totalVotes: 0,
+    session, counts: { RAW: 0, A: 0, B: 0, C: 0, D: 0, E: 0 }, totalVotes: 0,
   }));
   assert.equal((await handlers.getResults(session, 'other')).error.code, 'not_found');
   assert.equal((await handlers.closeSession(session, null)).error.code, 'unauthenticated');
   const input = { session, voterSessionId: 'browser', choice: 'A' };
-  assert.equal((await handlers.submitVote({ ...input, choice: 'D' })).error.code, 'invalid_input');
+  assert.equal((await handlers.submitVote({ ...input, choice: 'F' })).error.code, 'invalid_input');
   assert.equal((await handlers.submitVote({ ...input, session: { ...session, creativeRevision: 3 } })).error.code, 'expired');
   assert.equal(fixture.rows.length, 0);
   fixture.changeCreative();
@@ -177,7 +177,7 @@ test('server returns idempotent submission receipts and excludes writes that rac
   assert.equal((await handlers.submitVote({ ...input, voterSessionId: 'second-browser' })).error.code, 'expired');
   assert.equal(rows.length, 2);
   assert.deepEqual(await handlers.getResults(session, 'owner'), ready({
-    session, counts: { RAW: 1, A: 0, B: 0, C: 0 }, totalVotes: 1,
+    session, counts: { RAW: 1, A: 0, B: 0, C: 0, D: 0, E: 0 }, totalVotes: 1,
   }));
   assert.deepEqual(await handlers.openSession(request, 'owner'), ready({ session, status: 'closed' }));
   const next = await handlers.openSession({ ...request, requestId: 'new-round' }, 'owner');
@@ -206,7 +206,7 @@ test('concurrent writes for one browser return the canonical choice when both ro
   rows.reverse();
   assert.deepEqual(await handlers.submitVote({ session, voterSessionId: 'browser', choice: 'C' }), ready({ session, choice: 'A' }));
   assert.deepEqual(await handlers.getResults(session, 'owner'), ready({
-    session, counts: { RAW: 0, A: 1, B: 0, C: 0 }, totalVotes: 1,
+    session, counts: { RAW: 0, A: 1, B: 0, C: 0, D: 0, E: 0 }, totalVotes: 1,
   }));
 });
 

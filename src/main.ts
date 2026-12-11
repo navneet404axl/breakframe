@@ -2,6 +2,7 @@ import { LOOK_PRESETS, type LookPreset } from '../backend/base44/shared/contract
 import { mountFilmstripTimeline } from './ui/filmstripTimeline';
 import { mountHeroStage } from './ui/heroStage';
 import { mountInspectorRail } from './ui/inspectorRail';
+import './ui/cuts.css';
 import {
   buildVariantRenderConfig,
   buildActiveRenderConfig,
@@ -34,7 +35,7 @@ import { mountStudioWorkflow, type StudioSource } from './ui/studioWorkflow';
 const THUMB_WIDTH = 720;
 const THUMB_HEIGHT = 1280;
 const REGEN_DEBOUNCE_MS = 320;
-const INITIAL_VARIANT_PROGRESS = [85, 95, 100] as const;
+const INITIAL_VARIANT_PROGRESS = [80, 85, 90, 95, 100] as const;
 
 const ANALYSIS_STEP_ORDER: Record<AnalysisStep, number> = {
   loading: 0,
@@ -167,7 +168,7 @@ function selectVariant(id: VariantId): void {
   store.setState({ activeVariantId: id, lookPreview: null });
   if (restartExports) void regenerateDirtyVariants();
   if (store.getState().video && !store.getState().isAnalyzing) {
-    heroStage.replayImpact();
+    heroStage.playFromStart();
   }
 }
 
@@ -179,10 +180,14 @@ function cancelLookExport(): boolean {
 
 function selectLook(stylePreset: LookPreset): void {
   const state = store.getState();
-  if (!state.video || state.isAnalyzing || state.lookPreview?.stylePreset === stylePreset) return;
-  const restartExports = cancelLookExport();
-  store.setState({ lookPreview: { stylePreset }, isPlaying: false });
-  if (restartExports) void regenerateDirtyVariants();
+  if (!state.video || state.isAnalyzing) return;
+  if (state.lookPreview?.stylePreset !== stylePreset) {
+    const restartExports = cancelLookExport();
+    store.setState({ lookPreview: { stylePreset } });
+    if (restartExports) void regenerateDirtyVariants();
+  }
+  // A new look plays the clip from its first frame, so the build-up is seen before the hit.
+  heroStage.playFromStart();
 }
 
 const heroStage = mountHeroStage(heroStageMount, store);
@@ -225,9 +230,60 @@ const inspector = mountInspectorRail(inspectorMount, store, {
     if (stylePreset && stylePreset !== getActiveVariant(state).stylePreset) {
       store.updateVariant(state.activeVariantId, { stylePreset, label: STYLE_LABELS[stylePreset] });
       store.setState({ lookPreview: null });
+      heroStage.playFromStart();
     }
   },
+  onPreviewLook(look) {
+    const state = store.getState();
+    if (!state.video || state.isAnalyzing) return;
+    if (look === getActiveVariant(state).stylePreset) {
+      // The cut's own look: leave preview mode.
+      if (state.lookPreview) {
+        const restartExports = cancelLookExport();
+        store.setState({ lookPreview: null });
+        if (restartExports) void regenerateDirtyVariants();
+      }
+      heroStage.playFromStart();
+      return;
+    }
+    selectLook(look);
+  },
 });
+
+/* Five-look strip in the rail: the active cut's hero frame in every look. */
+let lookThumbKey = '';
+let lookThumbTimer: number | undefined;
+
+function clearLookThumbnails(): void {
+  lookThumbKey = '';
+  for (const look of LOOK_PRESETS) inspector.setLookThumbnail(look, null);
+}
+
+function renderLookThumbnails(): void {
+  const state = store.getState();
+  const video = state.video;
+  if (!video || state.isAnalyzing) return;
+  const active = getActiveVariant(state);
+  const cached = impactFrameCache.get(active.id);
+  if (!cached) return;
+  const base = buildVariantRenderConfig(state, active, false);
+  const key = `${getVariantConfigKey({ ...base, stylePreset: LOOK_PRESETS[0] })}|${cached.timeSec}`;
+  if (key === lookThumbKey) return;
+  lookThumbKey = key;
+  const stills = new Map([[cached.timeSec, cached.canvas]]);
+  for (const look of LOOK_PRESETS) {
+    const config: VariantRenderConfig = { ...base, stylePreset: look };
+    const timing = createCinemaTiming(video.duration, config);
+    if (!timing.primary) continue;
+    renderCinemaTimelineFrame(offscreenCtx!, video, config, timing, previewCinemaImpact(timing.primary), stills);
+    inspector.setLookThumbnail(look, offscreenCanvas.toDataURL('image/jpeg', 0.82));
+  }
+}
+
+function scheduleLookThumbnails(): void {
+  window.clearTimeout(lookThumbTimer);
+  lookThumbTimer = window.setTimeout(renderLookThumbnails, 180);
+}
 
 async function renderVariantThumbnails(
   video: HTMLVideoElement,
@@ -659,7 +715,7 @@ async function openClip(source: StudioSource) {
       statusMessage: 'Ready',
     });
 
-    heroStage.replayImpact();
+    heroStage.playFromStart();
     void runBackgroundExports(video, store.getState().variants, bgJob.signal);
     return analysis;
   } catch (error) {
@@ -751,6 +807,9 @@ const workflow = mountStudioWorkflow({
 syncShell(store.getState());
 store.subscribe((state, prevState) => {
   syncShell(state);
+
+  if (state.video !== prevState.video) clearLookThumbnails();
+  if (state.video && !state.isAnalyzing) scheduleLookThumbnails();
 
   if (
     state.video &&
@@ -845,6 +904,16 @@ window.addEventListener('keydown', (event) => {
   if (key === '3') {
     event.preventDefault();
     selectVariant('C');
+    return;
+  }
+  if (key === '4') {
+    event.preventDefault();
+    selectVariant('D');
+    return;
+  }
+  if (key === '5') {
+    event.preventDefault();
+    selectVariant('E');
     return;
   }
 

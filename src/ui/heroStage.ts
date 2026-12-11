@@ -23,6 +23,7 @@ import {
 
 export interface HeroStageHandle {
   replayImpact: () => void;
+  playFromStart: () => void;
   togglePlay: () => void;
   renderCurrentFrame: () => void;
   destroy: () => void;
@@ -133,7 +134,7 @@ function createPhoneBatteryIcon(): SVGSVGElement {
 }
 
 const PLAY_ICON_PATHS = ['M4.5 3.25L12.75 8L4.5 12.75Z'];
-const PAUSE_ICON_PATHS = ['M4.5 3.25V12.75M11.5 3.25V12.75'];
+const PAUSE_ICON_PATHS = ['M4 3.25H6.75V12.75H4Z', 'M9.25 3.25H12V12.75H9.25Z'];
 const REPLAY_ICON_PATHS = [
   'M3.25 7.75A4.75 4.75 0 1 1 4.65 11.1',
   'M3.25 3.75V7.75H7.25',
@@ -734,9 +735,12 @@ export function mountHeroStage(
       video.muted = state.isMuted || state.impactPeaks !== null;
       void video
         .play()
-        .catch(() => {
+        .catch((error: unknown) => {
           if (!video.muted) {
+            // Sound was refused without a user gesture: keep playing muted and say so.
             video.muted = true;
+            const refused = error instanceof DOMException && error.name === 'NotAllowedError';
+            if (refused && !store.getState().isMuted) store.setState({ isMuted: true });
             return video.play().catch(() => undefined);
           }
           return undefined;
@@ -854,19 +858,42 @@ export function mountHeroStage(
     }
   }
 
+  /**
+   * Starts audio for an unmuted preview. Browsers keep an AudioContext
+   * suspended without a user gesture; if it is still suspended shortly after
+   * asking, show the preview as muted instead of claiming sound is on.
+   */
+  function startAudio(): void {
+    if (store.getState().isMuted) return;
+    const context = ensureAudioContext(true);
+    if (!context || context.state === 'running') return;
+    window.setTimeout(() => {
+      if (destroyed || !audioCtx || audioCtx.state === 'running') return;
+      if (!store.getState().isMuted) store.setState({ isMuted: true });
+    }, 600);
+  }
+
   function replayImpact(): void {
+    startFrom('impact');
+  }
+
+  /** Plays the active cut from the very beginning of the clip, with sound. */
+  function playFromStart(): void {
+    startFrom('start');
+  }
+
+  function startFrom(origin: 'impact' | 'start'): void {
     const state = store.getState();
     if (!state.video) return;
 
-    if (!state.isMuted) {
-      ensureAudioContext(true);
-    }
+    startAudio();
     silenceFoley();
 
     const timing = computeTiming(state);
     if (timing.duration <= 0) return;
 
-    timelinePos = state.impactPeaks !== null ? 0 : Math.max(0, timing.impactSec - REPLAY_LEAD_SEC);
+    timelinePos = origin === 'start' || state.impactPeaks !== null
+      ? 0 : Math.max(0, timing.impactSec - REPLAY_LEAD_SEC);
     hasPlayedOnce = true;
     scheduledFoley.clear();
     holdingVideo = false;
@@ -896,9 +923,7 @@ export function mountHeroStage(
   function togglePlay(): void {
     const state = store.getState();
     if (!state.video) return;
-    if (!state.isMuted) {
-      ensureAudioContext(true);
-    }
+    if (!state.isPlaying) startAudio();
     store.setState({ isPlaying: !state.isPlaying });
   }
 
@@ -1343,6 +1368,7 @@ export function mountHeroStage(
 
   return {
     replayImpact,
+    playFromStart,
     togglePlay,
     renderCurrentFrame,
     destroy,
