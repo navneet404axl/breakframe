@@ -1,0 +1,409 @@
+import {
+  PALETTES,
+  formatOffsetLabel,
+  getActiveVariant,
+  type StudioState,
+  type StudioStore,
+  type StudioVariant,
+  type VariantId,
+} from './state';
+
+export interface InspectorRailHandle {
+  destroy: () => void;
+}
+
+export interface InspectorRailCallbacks {
+  onSelectVariant: (id: VariantId) => void;
+  onHeadlineChange: (id: VariantId, sfxText: string) => void;
+  onPaletteChange: (paletteId: string) => void;
+  onWatermarkToggle: (enabled: boolean) => void;
+  onExportVariant: (id: VariantId) => void;
+}
+
+interface VariantCardRefs {
+  id: VariantId;
+  card: HTMLElement;
+  selectBtn: HTMLButtonElement;
+  thumbImg: HTMLImageElement;
+  indexEl: HTMLSpanElement;
+  labelText: Text;
+  offsetEl: HTMLSpanElement;
+  hookPreviewEl: HTMLDivElement;
+  progressTrack: HTMLDivElement;
+  progressFill: HTMLDivElement;
+  exportBtn: HTMLButtonElement;
+  exportPctSpan: HTMLSpanElement;
+  lastExporting: boolean | null;
+  lastPct: number | null;
+  lastReady: boolean | null;
+}
+
+let railInstanceCounter = 0;
+
+function formatPaletteAriaLabel(id: string): string {
+  if (!id) return 'Palette';
+  return `${id.charAt(0).toUpperCase()}${id.slice(1)} palette`;
+}
+
+function createVariantCard(
+  variant: StudioVariant,
+  callbacks: InspectorRailCallbacks,
+): VariantCardRefs {
+  const card = document.createElement('article');
+  card.className = 'variant-card';
+  card.dataset.variantId = variant.id;
+  card.dataset.active = 'false';
+
+  const selectBtn = document.createElement('button');
+  selectBtn.type = 'button';
+  selectBtn.className = 'variant-card-select';
+  selectBtn.setAttribute('aria-pressed', 'false');
+  selectBtn.addEventListener('click', () => {
+    callbacks.onSelectVariant(variant.id);
+  });
+
+  const thumbBox = document.createElement('div');
+  thumbBox.className = 'variant-thumb-box';
+
+  const thumbImg = document.createElement('img');
+  thumbImg.className = 'variant-thumb-img';
+  thumbImg.alt = `${variant.index} ${variant.label} hero frame`;
+  thumbImg.hidden = true;
+  thumbBox.append(thumbImg);
+
+  const meta = document.createElement('div');
+  meta.className = 'variant-meta';
+
+  const metaTop = document.createElement('div');
+  metaTop.className = 'variant-meta-top';
+
+  const nameEl = document.createElement('span');
+  nameEl.className = 'variant-name';
+
+  const indexEl = document.createElement('span');
+  indexEl.className = 'variant-index';
+  indexEl.textContent = variant.index;
+
+  const labelText = document.createTextNode(variant.label);
+  nameEl.append(indexEl, labelText);
+
+  const offsetEl = document.createElement('span');
+  offsetEl.className = 'variant-offset';
+  offsetEl.textContent = formatOffsetLabel(variant.freezeOffsetSec);
+
+  metaTop.append(nameEl, offsetEl);
+
+  const hookPreviewEl = document.createElement('div');
+  hookPreviewEl.className = 'variant-hook-preview';
+  hookPreviewEl.textContent = variant.sfxText;
+
+  meta.append(metaTop, hookPreviewEl);
+  selectBtn.append(thumbBox, meta);
+
+  const footer = document.createElement('div');
+  footer.className = 'variant-card-footer';
+
+  const progressTrack = document.createElement('div');
+  progressTrack.className = 'variant-progress-track';
+  progressTrack.setAttribute('role', 'progressbar');
+  progressTrack.setAttribute('aria-valuemin', '0');
+  progressTrack.setAttribute('aria-valuemax', '100');
+  progressTrack.hidden = true;
+
+  const progressFill = document.createElement('div');
+  progressFill.className = 'variant-progress-fill';
+  progressFill.style.width = '0%';
+  progressTrack.append(progressFill);
+
+  const exportBtn = document.createElement('button');
+  exportBtn.type = 'button';
+  exportBtn.className = 'variant-export-btn';
+  exportBtn.textContent = 'Export WebM';
+  exportBtn.addEventListener('click', () => {
+    callbacks.onExportVariant(variant.id);
+  });
+
+  const exportPctSpan = document.createElement('span');
+  exportPctSpan.className = 'tabular';
+
+  footer.append(progressTrack, exportBtn);
+  card.append(selectBtn, footer);
+
+  return {
+    id: variant.id,
+    card,
+    selectBtn,
+    thumbImg,
+    indexEl,
+    labelText,
+    offsetEl,
+    hookPreviewEl,
+    progressTrack,
+    progressFill,
+    exportBtn,
+    exportPctSpan,
+    lastExporting: null,
+    lastPct: null,
+    lastReady: null,
+  };
+}
+
+function updateVariantCard(refs: VariantCardRefs, variant: StudioVariant, isActive: boolean): void {
+  refs.card.dataset.active = isActive ? 'true' : 'false';
+  refs.selectBtn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+
+  if (refs.indexEl.textContent !== variant.index) {
+    refs.indexEl.textContent = variant.index;
+  }
+  if (refs.labelText.data !== variant.label) {
+    refs.labelText.data = variant.label;
+  }
+
+  const offsetText = formatOffsetLabel(variant.freezeOffsetSec);
+  if (refs.offsetEl.textContent !== offsetText) {
+    refs.offsetEl.textContent = offsetText;
+  }
+
+  if (refs.hookPreviewEl.textContent !== variant.sfxText) {
+    refs.hookPreviewEl.textContent = variant.sfxText;
+  }
+
+  if (variant.thumbnailDataUrl) {
+    if (refs.thumbImg.getAttribute('src') !== variant.thumbnailDataUrl) {
+      refs.thumbImg.src = variant.thumbnailDataUrl;
+    }
+    refs.thumbImg.hidden = false;
+  } else {
+    if (refs.thumbImg.hasAttribute('src')) {
+      refs.thumbImg.removeAttribute('src');
+    }
+    refs.thumbImg.hidden = true;
+  }
+
+  const isExporting = Boolean(variant.isExporting);
+  const pct = isExporting
+    ? Math.max(0, Math.min(100, Math.round(variant.exportProgress ?? 0)))
+    : 0;
+  const isReady = !isExporting && Boolean(variant.exportBlob);
+
+  if (isExporting) {
+    if (refs.lastExporting !== true || refs.lastPct !== pct) {
+      refs.progressTrack.hidden = false;
+      refs.progressTrack.setAttribute('aria-valuenow', String(pct));
+      refs.progressFill.style.width = `${pct}%`;
+
+      refs.exportBtn.disabled = true;
+      refs.exportBtn.setAttribute('aria-busy', 'true');
+      refs.exportBtn.removeAttribute('data-ready');
+
+      refs.exportPctSpan.textContent = `${pct}%`;
+      if (refs.lastExporting !== true) {
+        refs.exportBtn.replaceChildren(document.createTextNode('Rendering · '), refs.exportPctSpan);
+      }
+    }
+  } else if (refs.lastExporting !== false || refs.lastReady !== isReady) {
+    refs.progressTrack.hidden = true;
+    refs.progressTrack.removeAttribute('aria-valuenow');
+    refs.progressFill.style.width = '0%';
+
+    refs.exportBtn.disabled = false;
+    refs.exportBtn.removeAttribute('aria-busy');
+    if (isReady) {
+      refs.exportBtn.setAttribute('data-ready', 'true');
+    } else {
+      refs.exportBtn.removeAttribute('data-ready');
+    }
+    refs.exportBtn.textContent = 'Export WebM';
+  }
+
+  refs.lastExporting = isExporting;
+  refs.lastPct = pct;
+  refs.lastReady = isReady;
+
+  if (variant.exportError) {
+    refs.exportBtn.title = variant.exportError;
+  } else {
+    refs.exportBtn.removeAttribute('title');
+  }
+}
+
+export function mountInspectorRail(
+  container: HTMLElement,
+  store: StudioStore,
+  callbacks: InspectorRailCallbacks,
+): InspectorRailHandle {
+  const instanceId = ++railInstanceCounter;
+  const headlineInputId = `inspector-headline-${instanceId}`;
+  const paletteLabelId = `inspector-palette-${instanceId}`;
+  const watermarkLabelId = `inspector-watermark-${instanceId}`;
+
+  const rail = document.createElement('aside');
+  rail.className = 'inspector-rail';
+  rail.setAttribute('aria-label', 'Variants and controls');
+
+  // Section 1: 3 Variant Look Cards
+  const variantsSection = document.createElement('section');
+  variantsSection.className = 'rail-section';
+
+  const variantsHeading = document.createElement('div');
+  variantsHeading.className = 'rail-heading';
+  const variantsTitle = document.createElement('span');
+  variantsTitle.textContent = 'Variants';
+  variantsHeading.append(variantsTitle);
+
+  const cardsContainer = document.createElement('div');
+  cardsContainer.className = 'variant-cards';
+
+  const cardMap = new Map<VariantId, VariantCardRefs>();
+  for (const variant of store.getState().variants) {
+    const refs = createVariantCard(variant, callbacks);
+    cardMap.set(variant.id, refs);
+    cardsContainer.append(refs.card);
+  }
+
+  variantsSection.append(variantsHeading, cardsContainer);
+
+  // Section 2: Controls Card
+  const controlsSection = document.createElement('section');
+  controlsSection.className = 'rail-section';
+
+  const controlsHeading = document.createElement('div');
+  controlsHeading.className = 'rail-heading';
+  const controlsTitle = document.createElement('span');
+  controlsTitle.textContent = 'Controls';
+  controlsHeading.append(controlsTitle);
+
+  const controlsCard = document.createElement('div');
+  controlsCard.className = 'rail-controls-card';
+
+  // Headline input
+  const headlineField = document.createElement('div');
+  headlineField.className = 'control-field';
+
+  const headlineLabel = document.createElement('label');
+  headlineLabel.className = 'control-label';
+  headlineLabel.htmlFor = headlineInputId;
+  headlineLabel.textContent = 'Headline';
+
+  const headlineInput = document.createElement('input');
+  headlineInput.id = headlineInputId;
+  headlineInput.className = 'control-input';
+  headlineInput.type = 'text';
+  headlineInput.maxLength = 48;
+  headlineInput.autocomplete = 'off';
+  headlineInput.spellcheck = false;
+  headlineInput.addEventListener('input', () => {
+    const activeVariant = getActiveVariant(store.getState());
+    callbacks.onHeadlineChange(activeVariant.id, headlineInput.value);
+  });
+  headlineInput.addEventListener('blur', () => {
+    const activeVariant = getActiveVariant(store.getState());
+    if (headlineInput.value !== activeVariant.sfxText) {
+      headlineInput.value = activeVariant.sfxText;
+    }
+  });
+
+  headlineField.append(headlineLabel, headlineInput);
+
+  // Palette swatches
+  const paletteField = document.createElement('div');
+  paletteField.className = 'control-field';
+
+  const paletteLabel = document.createElement('span');
+  paletteLabel.className = 'control-label';
+  paletteLabel.id = paletteLabelId;
+  paletteLabel.textContent = 'Palette';
+
+  const swatchesRow = document.createElement('div');
+  swatchesRow.className = 'palette-swatches';
+  swatchesRow.setAttribute('role', 'group');
+  swatchesRow.setAttribute('aria-labelledby', paletteLabelId);
+
+  const swatchButtons = new Map<string, HTMLButtonElement>();
+  for (const palette of PALETTES) {
+    const swatchBtn = document.createElement('button');
+    swatchBtn.type = 'button';
+    swatchBtn.className = 'palette-swatch';
+    swatchBtn.dataset.paletteId = palette.id;
+    swatchBtn.setAttribute('aria-label', formatPaletteAriaLabel(palette.id));
+    swatchBtn.setAttribute('aria-pressed', 'false');
+    swatchBtn.style.setProperty('--swatch-color', palette.swatchHex);
+    swatchBtn.addEventListener('click', () => {
+      callbacks.onPaletteChange(palette.id);
+    });
+    swatchButtons.set(palette.id, swatchBtn);
+    swatchesRow.append(swatchBtn);
+  }
+
+  paletteField.append(paletteLabel, swatchesRow);
+
+  // Watermark switch
+  const watermarkRow = document.createElement('div');
+  watermarkRow.className = 'toggle-row';
+
+  const watermarkLabel = document.createElement('span');
+  watermarkLabel.className = 'control-label';
+  watermarkLabel.id = watermarkLabelId;
+  watermarkLabel.textContent = 'Watermark';
+
+  const watermarkBtn = document.createElement('button');
+  watermarkBtn.type = 'button';
+  watermarkBtn.className = 'switch-btn';
+  watermarkBtn.setAttribute('role', 'switch');
+  watermarkBtn.setAttribute('aria-checked', 'false');
+  watermarkBtn.setAttribute('aria-labelledby', watermarkLabelId);
+
+  const watermarkThumb = document.createElement('span');
+  watermarkThumb.className = 'switch-thumb';
+  watermarkThumb.setAttribute('aria-hidden', 'true');
+  watermarkBtn.append(watermarkThumb);
+
+  watermarkBtn.addEventListener('click', () => {
+    callbacks.onWatermarkToggle(!store.getState().showWatermark);
+  });
+
+  watermarkRow.append(watermarkLabel, watermarkBtn);
+
+  controlsCard.append(headlineField, paletteField, watermarkRow);
+  controlsSection.append(controlsHeading, controlsCard);
+  rail.append(variantsSection, controlsSection);
+  container.append(rail);
+
+  let lastSyncedVariantId: VariantId | null = null;
+
+  function render(state: StudioState): void {
+    for (const variant of state.variants) {
+      const refs = cardMap.get(variant.id);
+      if (refs) {
+        updateVariantCard(refs, variant, variant.id === state.activeVariantId);
+      }
+    }
+
+    const activeVariant = getActiveVariant(state);
+    const variantChanged = activeVariant.id !== lastSyncedVariantId;
+    if (variantChanged || document.activeElement !== headlineInput) {
+      if (headlineInput.value !== activeVariant.sfxText) {
+        headlineInput.value = activeVariant.sfxText;
+      }
+    }
+    lastSyncedVariantId = activeVariant.id;
+
+    for (const [paletteId, btn] of swatchButtons) {
+      btn.setAttribute('aria-pressed', paletteId === state.activePaletteId ? 'true' : 'false');
+    }
+
+    watermarkBtn.setAttribute('aria-checked', state.showWatermark ? 'true' : 'false');
+  }
+
+  render(store.getState());
+  const unsubscribe = store.subscribe((state) => {
+    render(state);
+  });
+
+  return {
+    destroy() {
+      unsubscribe();
+      rail.remove();
+    },
+  };
+}

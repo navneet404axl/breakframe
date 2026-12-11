@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>BREAKFRAME</title>
+    <link rel="stylesheet" href="/src/ui/tokens.css" />
+  </head>
+  <body>
+    <div class="studio-app">
+      <header class="studio-header">
+        <div class="header-left">
+          <span class="wordmark">BREAKFRAME</span>
+          <span id="header-status-pill" class="header-status-pill" role="status" data-status="idle">
+            <span class="header-status-dot" aria-hidden="true"></span>
+            <span id="header-status-text">No clip</span>
+          </span>
+        </div>
+
+        <nav class="header-switcher" aria-label="Cinema variants">
+          <button type="button" class="switcher-btn" data-variant="A" aria-pressed="true">
+            <span class="switcher-index">01</span>
+            <span>Anime</span>
+          </button>
+          <button type="button" class="switcher-btn" data-variant="B" aria-pressed="false">
+            <span class="switcher-index">02</span>
+            <span>Prism</span>
+          </button>
+          <button type="button" class="switcher-btn" data-variant="C" aria-pressed="false">
+            <span class="switcher-index">03</span>
+            <span>Editorial</span>
+          </button>
+        </nav>
+
+        <div class="header-right">
+          <span id="clip-meta-badge" class="clip-meta-badge" hidden></span>
+          <label class="new-clip-btn">
+            <span>New Clip</span>
+            <input
+              id="video-file"
+              type="file"
+              accept="video/*,.mp4,.webm,.mov,.m4v,.ogv"
+              class="visually-hidden"
+            />
+          </label>
+        </div>
+      </header>
+
+      <main class="studio-main">
+        <section id="empty-state" class="empty-dropzone-wrap" aria-label="Clip upload">
+          <div id="empty-dropzone" class="empty-dropzone" tabindex="0" aria-label="Drop a video to begin">
+            <span class="reg-mark reg-tl" aria-hidden="true"></span>
+            <span class="reg-mark reg-tr" aria-hidden="true"></span>
+            <span class="reg-mark reg-bl" aria-hidden="true"></span>
+            <span class="reg-mark reg-br" aria-hidden="true"></span>
+            <span class="dropzone-crosshair" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5">
+                <line x1="10" y1="2" x2="10" y2="18" />
+                <line x1="2" y1="10" x2="18" y2="10" />
+                <circle cx="10" cy="10" r="4" />
+              </svg>
+            </span>
+            <h1 class="dropzone-title">Drop a video to begin</h1>
+            <p class="dropzone-formats">MP4, MOV, or WebM</p>
+            <button type="button" id="dropzone-cta" class="dropzone-cta">Choose Video</button>
+            <p id="dropzone-error" class="dropzone-error" role="alert" hidden></p>
+          </div>
+        </section>
+
+        <div id="studio-workspace" class="studio-grid" hidden>
+          <div class="stage-column">
+            <section
+              id="hero-stage-mount"
+              style="flex: 1; display: flex; flex-direction: column; min-height: 0;"
+            ></section>
+            <section
+              id="timeline-mount"
+              style="display: flex; flex-direction: column; flex-shrink: 0;"
+            ></section>
+          </div>
+          <aside
+            id="inspector-mount"
+            style="display: flex; flex-direction: column; min-height: 0;"
+          ></aside>
+        </div>
+
+        <section
+          id="analysis-overlay"
+          class="analysis-overlay"
+          role="status"
+          aria-live="polite"
+          aria-label="Motion analysis progress"
+          hidden
+        >
+          <div class="analysis-card">
+            <div class="analysis-reticle-stage" aria-hidden="true">
+              <span class="analysis-pulse-ring"></span>
+              <span class="analysis-pulse-ring analysis-pulse-ring-delay"></span>
+              <div class="analysis-frame-box">
+                <span class="analysis-scan-line"></span>
+              </div>
+            </div>
+
+            <div class="analysis-header-text">
+              <h2 id="analysis-title" class="analysis-title">Analyzing motion</h2>
+              <p id="analysis-subtitle" class="analysis-subtitle"></p>
+            </div>
+
+            <div class="analysis-progress-wrap">
+              <div class="analysis-progress-head">
+                <span>Progress</span>
+                <span id="analysis-progress-pct" class="analysis-progress-pct">0%</span>
+              </div>
+              <div
+                id="analysis-progress-track"
+                class="analysis-progress-track"
+                role="progressbar"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow="0"
+              >
+                <div id="analysis-progress-fill" class="analysis-progress-fill"></div>
+              </div>
+            </div>
+
+            <ol class="analysis-steps">
+              <li class="analysis-step" data-step="loading" data-state="pending">
+                <span class="analysis-step-dot" aria-hidden="true"></span>
+                <span class="analysis-step-label">1. Loading video frames</span>
+              </li>
+              <li class="analysis-step" data-step="detecting" data-state="pending">
+                <span class="analysis-step-dot" aria-hidden="true"></span>
+                <span class="analysis-step-label">2. Calculating impact peak</span>
+              </li>
+              <li class="analysis-step" data-step="rendering" data-state="pending">
+                <span class="analysis-step-dot" aria-hidden="true"></span>
+                <span class="analysis-step-label">3. Rendering 3 variants</span>
+              </li>
+            </ol>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
