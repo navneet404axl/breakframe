@@ -1,4 +1,4 @@
-import { renderCinemaFrame, snapshotCinemaFrame } from './canvasShaders';
+import { renderCinemaTimelineFrame, snapshotCinemaFrame } from './canvasShaders';
 import { createCinemaTiming, sampleCinemaTiming, type CinemaTiming } from './cinemaTiming';
 import type { VariantRenderConfig } from './types';
 
@@ -24,16 +24,23 @@ function whiteNoise(audio: BaseAudioContext, duration: number): AudioBufferSourc
   return source;
 }
 
-function scheduleFoley(
+export function cinemaFoleyLead(primary: boolean): number {
+  return primary ? WHOOSH_SEC : 0.16;
+}
+
+export function scheduleCinemaFoley(
   audio: BaseAudioContext,
   output: AudioNode,
   impactSec: number,
   mediaTime: number,
+  primary = true,
 ): void {
+  const gain = primary ? 1 : 0.48;
+  const tail = primary ? SUB_TAIL_SEC : 0.18;
   const now = audio.currentTime;
   const mediaStart = now - mediaTime;
   const hit = Math.max(now, mediaStart + impactSec);
-  const whooshStart = Math.max(now, mediaStart + Math.max(0, impactSec - WHOOSH_SEC));
+  const whooshStart = Math.max(now, mediaStart + Math.max(0, impactSec - cinemaFoleyLead(primary)));
 
   if (whooshStart < hit) {
     const duration = hit - whooshStart;
@@ -46,7 +53,7 @@ function scheduleFoley(
     filter.frequency.setValueAtTime(180, whooshStart);
     filter.frequency.exponentialRampToValueAtTime(4800, hit);
     envelope.gain.setValueAtTime(0.001, whooshStart);
-    envelope.gain.exponentialRampToValueAtTime(0.4, whooshStart + duration * 0.92);
+    envelope.gain.exponentialRampToValueAtTime(0.4 * gain, whooshStart + duration * 0.92);
     envelope.gain.exponentialRampToValueAtTime(0.001, hit);
 
     noise.connect(filter).connect(envelope).connect(output);
@@ -58,20 +65,20 @@ function scheduleFoley(
   const subEnvelope = audio.createGain();
   sub.type = 'sine';
   sub.frequency.setValueAtTime(110, hit);
-  sub.frequency.exponentialRampToValueAtTime(38, hit + SUB_TAIL_SEC);
+  sub.frequency.exponentialRampToValueAtTime(38, hit + tail);
   subEnvelope.gain.setValueAtTime(0.001, hit);
-  subEnvelope.gain.linearRampToValueAtTime(0.72, hit + 0.008);
-  subEnvelope.gain.exponentialRampToValueAtTime(0.001, hit + SUB_TAIL_SEC);
+  subEnvelope.gain.linearRampToValueAtTime(0.72 * gain, hit + 0.008);
+  subEnvelope.gain.exponentialRampToValueAtTime(0.001, hit + tail);
   sub.connect(subEnvelope).connect(output);
   sub.start(hit);
-  sub.stop(hit + SUB_TAIL_SEC);
+  sub.stop(hit + tail);
 
   const click = whiteNoise(audio, 0.026);
   const clickFilter = audio.createBiquadFilter();
   const clickEnvelope = audio.createGain();
   clickFilter.type = 'highpass';
   clickFilter.frequency.value = 2200;
-  clickEnvelope.gain.setValueAtTime(0.37, hit);
+  clickEnvelope.gain.setValueAtTime(0.37 * gain, hit);
   clickEnvelope.gain.exponentialRampToValueAtTime(0.001, hit + 0.026);
   click.connect(clickFilter).connect(clickEnvelope).connect(output);
   click.start(hit);
@@ -97,7 +104,7 @@ interface ExportSurface {
   recorder: MediaRecorder;
   source: HTMLVideoElement;
   timing: CinemaTiming;
-  hero: HTMLCanvasElement;
+  stills: ReadonlyMap<number, HTMLCanvasElement>;
   moving: boolean;
   holding: boolean;
   complete: boolean;
@@ -169,23 +176,36 @@ function seekCinemaFrame(video: HTMLVideoElement, timeSec: number, signal?: Abor
 export async function captureCinemaImpact(
   video: HTMLVideoElement, config: VariantRenderConfig, signal?: AbortSignal,
 ): Promise<HTMLCanvasElement> {
-  const { sourceImpactSec, sourceDuration } = createCinemaTiming(video.duration, config);
-  const frameBoundary = Math.min(sourceDuration - 0.000001, sourceImpactSec + 0.00005);
+  const { sourceImpactSec } = createCinemaTiming(video.duration, config);
+  return captureCinemaSourceFrame(video, sourceImpactSec, signal);
+}
+
+async function captureCinemaSourceFrame(
+  video: HTMLVideoElement, sourceTimeSec: number, signal?: AbortSignal,
+): Promise<HTMLCanvasElement> {
+  const frameBoundary = Math.min(video.duration - 0.000001, sourceTimeSec + 0.00005);
   await seekCinemaFrame(video, Math.max(0, frameBoundary), signal);
   return snapshotCinemaFrame(video);
 }
 
-async function synthesizeFoley(impactSec: number, duration: number): Promise<Blob> {
+async function synthesizeFoley(timing: CinemaTiming): Promise<Blob> {
   const sampleRate = 32000;
-  const startSec = Math.max(0, impactSec - WHOOSH_SEC);
-  const offset = impactSec - startSec;
-  const offline = new OfflineAudioContext(1, Math.ceil((offset + SUB_TAIL_SEC + 0.02) * sampleRate), sampleRate);
-  scheduleFoley(offline, offline.destination, offset, 0);
-  const sound = (await offline.startRendering()).getChannelData(0);
+  const first = timing.impacts[0];
+  const startSec = first ? Math.max(0, first.impactSec - cinemaFoleyLead(first.primary)) : 0;
+  const last = timing.impacts.at(-1);
+  let sound: Float32Array | undefined;
+  if (last) {
+    const length = Math.ceil((last.impactSec - startSec + SUB_TAIL_SEC + 0.02) * sampleRate);
+    const offline = new OfflineAudioContext(1, length, sampleRate);
+    for (const impact of timing.impacts) {
+      scheduleCinemaFoley(offline, offline.destination, impact.impactSec - startSec, 0, impact.primary);
+    }
+    sound = (await offline.startRendering()).getChannelData(0);
+  }
 
   // The padded silent tail keeps the captured audio track alive through the last video frame.
   const leadingSilence = CAPTURE_PREROLL_SEC + CAPTURE_PRESENTATION_PAD_SEC;
-  const length = Math.ceil((duration + leadingSilence + 0.25) * sampleRate);
+  const length = Math.ceil((timing.duration + leadingSilence + 0.25) * sampleRate);
   const data = new DataView(new ArrayBuffer(44 + length * 2));
   const fourCC = (at: number, text: string) => {
     for (let i = 0; i < text.length; i++) data.setUint8(at + i, text.charCodeAt(i));
@@ -205,9 +225,11 @@ async function synthesizeFoley(impactSec: number, duration: number): Promise<Blo
   data.setUint32(40, length * 2, true);
   // The primed media capture path buffers audio ahead of the first canvas frame.
   const startSample = Math.round((leadingSilence + startSec) * sampleRate);
-  for (let i = 0; i < sound.length && startSample + i < length; i++) {
-    const sample = Math.min(1, Math.max(-1, sound[i]));
-    data.setInt16(44 + (startSample + i) * 2, Math.round(sample * 32767), true);
+  if (sound) {
+    for (let i = 0; i < sound.length && startSample + i < length; i++) {
+      const sample = Math.min(1, Math.max(-1, sound[i]));
+      data.setInt16(44 + (startSample + i) * 2, Math.round(sample * 32767), true);
+    }
   }
   return new Blob([data.buffer], { type: 'audio/wav' });
 }
@@ -254,11 +276,11 @@ function resumeExportAudio(audio: AudioContext, signal: AbortSignal): Promise<vo
   });
 }
 
-async function createFoleyTrack(impactSec: number, duration: number, signal: AbortSignal): Promise<FoleyTrack> {
+async function createFoleyTrack(timing: CinemaTiming, signal: AbortSignal): Promise<FoleyTrack> {
   const player: CapturableMedia = document.createElement('video');
   const capture = player.captureStream ?? player.mozCaptureStream;
   if (capture && typeof OfflineAudioContext !== 'undefined') {
-    const wave = await synthesizeFoley(impactSec, duration);
+    const wave = await synthesizeFoley(timing);
     signal.throwIfAborted();
     const url = URL.createObjectURL(wave);
     player.muted = true;
@@ -309,7 +331,9 @@ async function createFoleyTrack(impactSec: number, duration: number, signal: Abo
     signal.throwIfAborted();
     return {
       stream: destination.stream,
-      start: (mediaTime) => scheduleFoley(audio, destination, impactSec, mediaTime),
+      start(mediaTime) {
+        for (const impact of timing.impacts) scheduleCinemaFoley(audio, destination, impact.impactSec, mediaTime, impact.primary);
+      },
       dispose,
     };
   } catch (error) {
@@ -351,7 +375,10 @@ async function prepareExportSurface(
 
   const settings = { ...config, showSafeZones: false };
   const timing = createCinemaTiming(source.duration, settings);
-  const hero = await captureCinemaImpact(source, settings, signal);
+  const stills = new Map<number, HTMLCanvasElement>();
+  for (const impact of timing.impacts) {
+    stills.set(impact.sourceImpactSec, await captureCinemaSourceFrame(source, impact.sourceImpactSec, signal));
+  }
   await seekCinemaFrame(source, 0, signal);
 
   const canvas = document.createElement('canvas');
@@ -359,7 +386,7 @@ async function prepareExportSurface(
   canvas.height = 1280;
   const context = canvas.getContext('2d', { alpha: false });
   if (!context || !canvas.captureStream) throw new Error('This browser does not support canvas recording.');
-  const foley = await createFoleyTrack(timing.impactSec, timing.duration, signal);
+  const foley = await createFoleyTrack(timing, signal);
   cleanups.push(() => foley.dispose());
   signal.throwIfAborted();
   const [videoTrack] = canvas.captureStream(FRAME_RATE).getVideoTracks() as CanvasCaptureMediaStreamTrack[];
@@ -367,8 +394,8 @@ async function prepareExportSurface(
   cleanups.push(() => videoTrack.stop());
   const recorder = createRecorder(new MediaStream([videoTrack, ...foley.stream.getAudioTracks()]));
   cleanups.push(() => { if (recorder.state !== 'inactive') recorder.stop(); });
-  renderCinemaFrame(context, source, settings, -timing.impactSec, hero);
-  return { context, videoTrack, foley, recorder, config: settings, source, timing, hero,
+  renderCinemaTimelineFrame(context, source, settings, timing, 0, stills);
+  return { context, videoTrack, foley, recorder, config: settings, source, timing, stills,
     holding: false, moving: false, complete: false };
 }
 
@@ -378,7 +405,7 @@ function moveCinemaDecoder(surface: ExportSurface, time: number, reject: (error:
   if (rate === 0) {
     if (!surface.holding) {
       source.pause();
-      source.currentTime = timing.sourceImpactSec;
+      source.currentTime = sourceTime;
       surface.holding = true;
       surface.moving = false;
     }
@@ -432,11 +459,11 @@ async function recordSurfaces(
           const draw = now - lastFrame >= 1000 / FRAME_RATE - 3;
           for (const surface of surfaces) {
             if (surface.complete) continue;
-            const { context, source, timing, config, hero, recorder, videoTrack } = surface;
+            const { context, source, timing, config, stills, recorder, videoTrack } = surface;
             const position = Math.min(time, timing.duration);
             moveCinemaDecoder(surface, position, reject);
             if ((draw || time >= timing.duration) && (surface.holding || (!source.seeking && source.readyState >= 2))) {
-              renderCinemaFrame(context, source, config, position - timing.impactSec, hero);
+              renderCinemaTimelineFrame(context, source, config, timing, position, stills);
             }
             if (time >= timing.duration) {
               surface.complete = true;
@@ -534,7 +561,8 @@ export async function exportVariantWebm(
   video: HTMLVideoElement,
   config: VariantRenderConfig,
   onProgress?: (pct: number) => void,
+  signal?: AbortSignal,
 ): Promise<Blob> {
-  const [result] = await exportVariantBatchWebm(video, [config], onProgress);
+  const [result] = await exportVariantBatchWebm(video, [config], onProgress, signal);
   return result;
 }

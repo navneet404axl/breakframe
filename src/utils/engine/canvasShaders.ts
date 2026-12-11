@@ -1,5 +1,6 @@
 import type { VariantRenderConfig } from './types';
-import { CINEMA_BUILD_SEC, CINEMA_HOLD_SEC, CINEMA_RELEASE_SEC } from './cinemaTiming';
+import { CINEMA_BUILD_SEC, CINEMA_HOLD_SEC, CINEMA_RELEASE_SEC, sampleCinemaTiming, type CinemaImpact, type CinemaTiming } from './cinemaTiming';
+import { createIllustrationLayer, drawIllustratedCaption, drawIllustratedLook, isIllustratedLook } from './illustratedLooks';
 
 const WIDTH = 720;
 const HEIGHT = 1280;
@@ -21,6 +22,7 @@ interface FrameState {
   effect?: CanvasRenderingContext2D;
   channel?: CanvasRenderingContext2D;
   depth?: CanvasRenderingContext2D;
+  illustration?: ReturnType<typeof createIllustrationLayer>;
   particles: CinemaParticle[];
 }
 
@@ -34,6 +36,11 @@ interface CinemaParticle {
 
 const frames = new WeakMap<CanvasRenderingContext2D, FrameState>();
 const logos = new Map<string, HTMLImageElement>();
+
+export function resetCinemaFreeze(ctx: CanvasRenderingContext2D): void {
+  const state = frames.get(ctx);
+  if (state) state.frozen = false;
+}
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -442,7 +449,7 @@ function drawNeon(
 }
 
 function drawEditorialType(
-  ctx: CanvasRenderingContext2D, config: VariantRenderConfig, impactY: number, strength: number, elapsed: number,
+  ctx: CanvasRenderingContext2D, config: VariantRenderConfig, headlineAtTop: boolean, strength: number, elapsed: number,
 ): void {
   const text = config.sfxText.trim();
   if (!text || elapsed < 0.025) return;
@@ -478,7 +485,7 @@ function drawEditorialType(
   const ease = 1 - (1 - t) ** 3;
   const settle = 0.94 + ease * 0.06 + Math.sin(t * Math.PI) * 0.025;
   const halfHeight = lineHeight * lines.length / 2;
-  const center = impactY < HEIGHT * 0.47 ? SAFE.bottom - halfHeight - 30 : SAFE.top + halfHeight + 28;
+  const center = headlineAtTop ? SAFE.top + halfHeight + 28 : SAFE.bottom - halfHeight - 30;
   ctx.translate((SAFE.left + SAFE.right) / 2, center + (1 - ease) * 37);
   ctx.scale(settle, settle);
   ctx.globalAlpha = ease * Math.min(1, strength * 1.4);
@@ -502,20 +509,24 @@ function getLogo(url: string): HTMLImageElement {
   return logo;
 }
 
-function drawBrand(ctx: CanvasRenderingContext2D, config: VariantRenderConfig, impactX: number): void {
+export async function preloadCinemaLogo(url: string): Promise<void> {
+  await getLogo(url).decode();
+}
+
+function drawBrand(ctx: CanvasRenderingContext2D, config: VariantRenderConfig, impactX: number, badgeAtBottom: boolean): void {
   const name = config.brandName.trim();
   const logo = config.logoUrl ? getLogo(config.logoUrl) : undefined;
   const readyLogo = logo?.complete && logo.naturalWidth > 0 ? logo : undefined;
   if (!name && !readyLogo) return;
 
-  ctx.font = '800 29px system-ui, sans-serif';
+  ctx.font = `800 29px ${config.fontFamily}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   const margin = 24;
   const height = 62;
   const logoRatio = readyLogo ? readyLogo.naturalWidth / readyLogo.naturalHeight : 0;
   const width = clamp((readyLogo ? logoRatio * (height - 18) : ctx.measureText(name).width) + 30, 64, 286);
-  const y = SAFE.top + margin;
+  const y = badgeAtBottom ? SAFE.bottom - margin - height : SAFE.top + margin;
   const x = impactX >= (SAFE.left + SAFE.right) / 2 ? SAFE.left + margin : SAFE.right - margin - width;
 
   ctx.beginPath();
@@ -570,8 +581,15 @@ export function renderCinemaFrame(
   config: VariantRenderConfig,
   elapsed: number,
   heroFrame?: HTMLCanvasElement,
+  impact?: CinemaImpact,
 ): void {
-  const impactTime = Math.max(0, config.peakTimeSec + config.freezeOffsetSec);
+  const impactTime = impact?.sourceImpactSec ?? Math.max(0, config.peakTimeSec + config.freezeOffsetSec);
+  const holdSec = impact?.holdSec ?? CINEMA_HOLD_SEC;
+  const releaseSec = impact?.releaseDurationSec ?? CINEMA_RELEASE_SEC;
+  const accent = impact?.primary === false;
+  const intensity = accent ? 0.65 : 1;
+  const style = config.stylePreset;
+  const illustrated = isIllustratedLook(style);
   let state = frames.get(ctx);
   if (!state || state.video !== video || state.videoSource !== video.currentSrc) {
     state = { video, videoSource: video.currentSrc, impactTime, previousTime: elapsed,
@@ -584,24 +602,27 @@ export function renderCinemaFrame(
   }
   state.previousTime = elapsed;
 
-  const holding = elapsed >= 0 && elapsed < CINEMA_HOLD_SEC;
+  const holding = elapsed >= 0 && elapsed < holdSec;
   const hasFrame = video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.videoWidth > 0;
   if (holding && !heroFrame && !state.frozen && hasFrame) {
     state.freeze ??= makeSurface(WIDTH, HEIGHT);
     drawCroppedFrame(state.freeze, video);
     state.frozen = true;
+    if (state.illustration) state.illustration.still = undefined;
   } else if (!holding) {
     state.frozen = false;
   }
 
-  const x = clamp(config.impactX, 0, 1) * WIDTH;
-  const y = clamp(config.impactY, 0, 1) * HEIGHT;
-  const build = clamp(1 + elapsed / CINEMA_BUILD_SEC, 0, 1);
-  const release = clamp((elapsed - CINEMA_HOLD_SEC) / CINEMA_RELEASE_SEC, 0, 1);
+  const x = clamp(impact?.impactX ?? config.impactX, 0, 1) * WIDTH;
+  const y = clamp(impact?.impactY ?? config.impactY, 0, 1) * HEIGHT;
+  const headlineAtTop = y >= HEIGHT * 0.47;
+  const buildSec = accent ? Math.max(0.001, impact.impactSec - impact.buildStartSec) : CINEMA_BUILD_SEC;
+  const build = clamp(1 + elapsed / buildSec, 0, 1);
+  const release = clamp((elapsed - holdSec) / releaseSec, 0, 1);
   const envelope = 1 - release * release * (3 - 2 * release);
-  const amount = elapsed < 0 ? 0.28 * build ** 2 : envelope;
-  const zoom = elapsed < 0 ? 1 : 1 + 0.14 * (1 - (1 - clamp(elapsed / 0.22, 0, 1)) ** 3) * envelope;
-  const recoil = elapsed < 0 ? 0 : 8 * (1 - clamp(elapsed / RECOIL_DURATION, 0, 1)) ** 2;
+  const amount = intensity * (elapsed < 0 ? 0.28 * build ** 2 : envelope);
+  const zoom = illustrated || elapsed < 0 ? 1 : 1 + 0.14 * intensity * (1 - (1 - clamp(elapsed / 0.22, 0, 1)) ** 3) * envelope;
+  const recoil = illustrated || elapsed < 0 ? 0 : 8 * intensity * (1 - clamp(elapsed / RECOIL_DURATION, 0, 1)) ** 2;
   const anchorX = WIDTH / 2 + (x - WIDTH / 2) * 0.65;
   const anchorY = HEIGHT / 2 + (y - HEIGHT / 2) * 0.65;
   const marginX = Math.min(anchorX, WIDTH - anchorX) * (zoom - 1);
@@ -635,25 +656,42 @@ export function renderCinemaFrame(
       else drawCroppedFrame(ctx, video);
       ctx.restore();
 
-      if (amount > 0) {
+      if (illustrated && elapsed >= 0 && amount > 0) {
+        const layer = state.illustration ??= createIllustrationLayer();
+        drawIllustratedLook(ctx, layer, style, still ?? ctx.canvas, !!still, x, y, elapsed, amount, accent);
+        if (!accent) drawIllustratedCaption(ctx, config, headlineAtTop, elapsed, amount);
+      } else if (!illustrated && amount > 0) {
         drawCinemaDepth(ctx, state, focusX, focusY, amount);
         if (elapsed >= 0) {
-          switch (config.stylePreset) {
+          switch (style) {
             case 'black_ink': drawInk(ctx, state, config, focusX, focusY, amount, elapsed); break;
             case 'neon_pulse': drawNeon(ctx, state, config, focusX, focusY, amount, elapsed, recoil); break;
             case 'halftone_comic': drawComic(ctx, state, config, focusX, focusY, amount); break;
           }
         }
         drawCinemaParticles(ctx, state, config, focusX, focusY, elapsed, amount);
-        drawEditorialType(ctx, config, y, amount, elapsed);
+        if (!accent) drawEditorialType(ctx, config, headlineAtTop, amount, elapsed);
       }
     }
 
-    if (config.showWatermark === true) drawBrand(ctx, config, x);
+    if (config.showWatermark === true) drawBrand(ctx, config, x, headlineAtTop && !!config.sfxText.trim());
     if (config.showSafeZones) drawSafeZones(ctx);
   } finally {
     ctx.restore();
   }
+}
+
+export function renderCinemaTimelineFrame(
+  ctx: CanvasRenderingContext2D,
+  video: HTMLVideoElement,
+  config: VariantRenderConfig,
+  timing: CinemaTiming,
+  positionSec: number,
+  stills?: ReadonlyMap<number, HTMLCanvasElement>,
+): void {
+  const { impact } = sampleCinemaTiming(timing, positionSec);
+  renderCinemaFrame(ctx, video, config, impact ? positionSec - impact.impactSec : -CINEMA_BUILD_SEC,
+    impact ? stills?.get(impact.sourceImpactSec) : undefined, impact ?? undefined);
 }
 
 export function renderVariantFrame(

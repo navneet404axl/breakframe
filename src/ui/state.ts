@@ -1,12 +1,14 @@
+import type { BrandLook, DirectorSummary, GuardedCopy, LookPreset, StylePreset, VariantSlot } from '../../backend/base44/shared/contracts/project.ts';
 import type {
+  ImpactPoint,
   MotionEnergySample,
   MotionType,
   VariantRenderConfig,
 } from '../utils/breakframeEngine';
 
-export type VariantId = 'A' | 'B' | 'C';
+export type VariantId = VariantSlot;
 export type VariantIndex = '01' | '02' | '03';
-export type StylePreset = 'black_ink' | 'neon_pulse' | 'halftone_comic';
+export type { StylePreset };
 export type AnalysisStep = 'loading' | 'detecting' | 'rendering' | 'ready';
 
 export interface StudioVariant {
@@ -15,7 +17,8 @@ export interface StudioVariant {
   label: string;
   stylePreset: StylePreset;
   freezeOffsetSec: number;
-  sfxText: string;
+  copy: GuardedCopy;
+  directorNote: string | null;
   thumbnailDataUrl?: string;
   exportBlob?: Blob;
   exportProgress?: number;
@@ -44,6 +47,30 @@ export const MOTION_HOOKS: Record<MotionType, readonly [string, string, string]>
   burst: ['BREAKPOINT', 'FULL SEND', 'IMPACT'],
 };
 
+export const STUDIO_LOOK: BrandLook = {
+  primaryHex: PALETTES[0].primaryHex,
+  accentHex: PALETTES[0].accentHex,
+  fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", sans-serif',
+  brandName: 'BREAKFRAME',
+  logoAssetId: null,
+};
+
+export const STYLE_LABELS: Record<StylePreset, string> = {
+  black_ink: 'Anime',
+  manga_impact: 'Manga Impact',
+  painted_cel: 'Painted Cel',
+  oil_paint: 'Oil Paint',
+  retro_comic: 'Retro Comic',
+  neon_pulse: 'Prism',
+  halftone_comic: 'Editorial',
+};
+
+export interface LookPreview {
+  readonly stylePreset: LookPreset;
+  readonly progress?: number;
+  readonly error?: string;
+}
+
 export interface StudioState {
   video: HTMLVideoElement | null;
   fileName: string;
@@ -55,8 +82,12 @@ export interface StudioState {
   peakTimeSec: number;
   impactX: number;
   impactY: number;
+  impactPeaks: readonly ImpactPoint[] | null;
+  detectedPeaks: readonly ImpactPoint[] | null;
+  selectedPeakIndex: number;
   activeVariantId: VariantId;
   variants: [StudioVariant, StudioVariant, StudioVariant];
+  lookPreview: LookPreview | null;
   isPlaying: boolean;
   isMuted: boolean;
   isComparingRaw: boolean;
@@ -65,6 +96,9 @@ export interface StudioState {
   showWatermark: boolean;
   showPhoneFeedOverlay: boolean;
   activePaletteId: string;
+  brandLook: BrandLook;
+  logoUrl: string | undefined;
+  director: DirectorSummary | null;
   motionCurve: MotionEnergySample[];
   playheadSec: number;
   isAnalyzing: boolean;
@@ -77,6 +111,10 @@ export interface StudioState {
 }
 
 export function createDefaultVariants(): [StudioVariant, StudioVariant, StudioVariant] {
+  const presetCopy = (sfx: string): GuardedCopy => ({
+    draftSfx: sfx, finalSfx: sfx, wasBlocked: false, blockedReason: null,
+  });
+
   return [
     {
       id: 'A',
@@ -84,23 +122,26 @@ export function createDefaultVariants(): [StudioVariant, StudioVariant, StudioVa
       label: 'Anime',
       stylePreset: 'black_ink',
       freezeOffsetSec: -0.10,
-      sfxText: 'DIRECT HIT',
+      copy: presetCopy('DIRECT HIT'),
+      directorNote: null,
     },
     {
       id: 'B',
       index: '02',
-      label: 'Prism',
-      stylePreset: 'neon_pulse',
+      label: STYLE_LABELS.manga_impact,
+      stylePreset: 'manga_impact',
       freezeOffsetSec: 0.00,
-      sfxText: 'PURE FORCE',
+      copy: presetCopy('PURE FORCE'),
+      directorNote: null,
     },
     {
       id: 'C',
       index: '03',
-      label: 'Editorial',
-      stylePreset: 'halftone_comic',
+      label: STYLE_LABELS.painted_cel,
+      stylePreset: 'painted_cel',
       freezeOffsetSec: 0.04,
-      sfxText: 'CONTACT',
+      copy: presetCopy('CONTACT'),
+      directorNote: null,
     },
   ];
 }
@@ -117,8 +158,12 @@ export function createInitialState(): StudioState {
     peakTimeSec: 0,
     impactX: 0.5,
     impactY: 0.5,
+    impactPeaks: null,
+    detectedPeaks: null,
+    selectedPeakIndex: 0,
     activeVariantId: 'A',
     variants: createDefaultVariants(),
+    lookPreview: null,
     isPlaying: false,
     isMuted: true,
     isComparingRaw: false,
@@ -127,6 +172,9 @@ export function createInitialState(): StudioState {
     showWatermark: false,
     showPhoneFeedOverlay: false,
     activePaletteId: PALETTES[0].id,
+    brandLook: STUDIO_LOOK,
+    logoUrl: undefined,
+    director: null,
     motionCurve: [],
     playheadSec: 0,
     isAnalyzing: false,
@@ -143,8 +191,19 @@ export function getActiveVariant(state: StudioState): StudioVariant {
   return state.variants.find((v) => v.id === state.activeVariantId) ?? state.variants[0];
 }
 
-export function getActivePalette(state: StudioState): ColorPalette {
-  return PALETTES.find((p) => p.id === state.activePaletteId) ?? PALETTES[0];
+export function studioImpactPeaks(state: StudioState): readonly ImpactPoint[] {
+  const { peakTimeSec, impactX, impactY, impactPeaks } = state;
+  return impactPeaks ?? [{ peakTimeSec, impactX, impactY }];
+}
+
+export function studioPeakEdits(
+  impactPeaks: readonly ImpactPoint[], selectedPeakIndex: number,
+): Partial<StudioState> {
+  const primary = impactPeaks[0];
+  return {
+    impactPeaks, selectedPeakIndex,
+    ...(primary && { peakTimeSec: primary.peakTimeSec, impactX: primary.impactX, impactY: primary.impactY }),
+  };
 }
 
 export function buildVariantRenderConfig(
@@ -152,7 +211,6 @@ export function buildVariantRenderConfig(
   variant: StudioVariant,
   overrideSafeZones?: boolean,
 ): VariantRenderConfig {
-  const palette = getActivePalette(state);
   return {
     slot: variant.id,
     stylePreset: variant.stylePreset,
@@ -160,14 +218,21 @@ export function buildVariantRenderConfig(
     peakTimeSec: state.peakTimeSec,
     impactX: state.impactX,
     impactY: state.impactY,
-    sfxText: variant.sfxText,
-    primaryHex: palette.primaryHex,
-    accentHex: palette.accentHex,
-    fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", sans-serif',
-    brandName: 'BREAKFRAME',
+    impactPeaks: state.impactPeaks ?? undefined,
+    sfxText: variant.copy.finalSfx ?? '',
+    primaryHex: state.brandLook.primaryHex,
+    accentHex: state.brandLook.accentHex,
+    fontFamily: state.brandLook.fontFamily,
+    brandName: state.brandLook.brandName,
+    logoUrl: state.logoUrl,
     showSafeZones: overrideSafeZones ?? state.showSafeZones,
     showWatermark: state.showWatermark,
   };
+}
+
+export function buildActiveRenderConfig(state: StudioState, overrideSafeZones?: boolean): VariantRenderConfig {
+  const config = buildVariantRenderConfig(state, getActiveVariant(state), overrideSafeZones);
+  return state.lookPreview ? { ...config, stylePreset: state.lookPreview.stylePreset } : config;
 }
 
 export function formatTimecode(seconds: number): string {

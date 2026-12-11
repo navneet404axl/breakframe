@@ -1,5 +1,6 @@
 import {
   PALETTES,
+  STYLE_LABELS,
   formatOffsetLabel,
   getActiveVariant,
   type StudioState,
@@ -10,6 +11,7 @@ import {
 
 export interface InspectorRailHandle {
   destroy: () => void;
+  extras: HTMLElement;
 }
 
 export interface InspectorRailCallbacks {
@@ -18,6 +20,8 @@ export interface InspectorRailCallbacks {
   onPaletteChange: (paletteId: string) => void;
   onWatermarkToggle: (enabled: boolean) => void;
   onExportVariant: (id: VariantId) => void;
+  onExportLook: () => void;
+  onApplyLook: () => void;
 }
 
 interface VariantCardRefs {
@@ -25,7 +29,6 @@ interface VariantCardRefs {
   card: HTMLElement;
   selectBtn: HTMLButtonElement;
   thumbImg: HTMLImageElement;
-  indexEl: HTMLSpanElement;
   labelText: Text;
   offsetEl: HTMLSpanElement;
   hookPreviewEl: HTMLDivElement;
@@ -67,7 +70,7 @@ function createVariantCard(
 
   const thumbImg = document.createElement('img');
   thumbImg.className = 'variant-thumb-img';
-  thumbImg.alt = `${variant.index} ${variant.label} hero frame`;
+  thumbImg.alt = `Cut ${variant.id} hero frame`;
   thumbImg.hidden = true;
   thumbBox.append(thumbImg);
 
@@ -82,7 +85,7 @@ function createVariantCard(
 
   const indexEl = document.createElement('span');
   indexEl.className = 'variant-index';
-  indexEl.textContent = variant.index;
+  indexEl.textContent = variant.id;
 
   const labelText = document.createTextNode(variant.label);
   nameEl.append(indexEl, labelText);
@@ -95,7 +98,7 @@ function createVariantCard(
 
   const hookPreviewEl = document.createElement('div');
   hookPreviewEl.className = 'variant-hook-preview';
-  hookPreviewEl.textContent = variant.sfxText;
+  hookPreviewEl.textContent = variant.copy.finalSfx ?? 'Copy needs review';
 
   meta.append(metaTop, hookPreviewEl);
   selectBtn.append(thumbBox, meta);
@@ -134,7 +137,6 @@ function createVariantCard(
     card,
     selectBtn,
     thumbImg,
-    indexEl,
     labelText,
     offsetEl,
     hookPreviewEl,
@@ -152,9 +154,6 @@ function updateVariantCard(refs: VariantCardRefs, variant: StudioVariant, isActi
   refs.card.dataset.active = isActive ? 'true' : 'false';
   refs.selectBtn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
 
-  if (refs.indexEl.textContent !== variant.index) {
-    refs.indexEl.textContent = variant.index;
-  }
   if (refs.labelText.data !== variant.label) {
     refs.labelText.data = variant.label;
   }
@@ -164,8 +163,9 @@ function updateVariantCard(refs: VariantCardRefs, variant: StudioVariant, isActi
     refs.offsetEl.textContent = offsetText;
   }
 
-  if (refs.hookPreviewEl.textContent !== variant.sfxText) {
-    refs.hookPreviewEl.textContent = variant.sfxText;
+  const finalCopy = variant.copy.finalSfx ?? 'Copy needs review';
+  if (refs.hookPreviewEl.textContent !== finalCopy) {
+    refs.hookPreviewEl.textContent = finalCopy;
   }
 
   if (variant.thumbnailDataUrl) {
@@ -225,6 +225,7 @@ function updateVariantCard(refs: VariantCardRefs, variant: StudioVariant, isActi
   } else {
     refs.exportBtn.removeAttribute('title');
   }
+  refs.exportBtn.disabled = isExporting || !variant.copy.finalSfx?.trim();
 }
 
 export function mountInspectorRail(
@@ -241,14 +242,38 @@ export function mountInspectorRail(
   rail.className = 'inspector-rail';
   rail.setAttribute('aria-label', 'Variants and controls');
 
-  // Section 1: 3 Variant Look Cards
+  const lookSection = document.createElement('section');
+  lookSection.className = 'rail-section look-preview';
+  lookSection.setAttribute('aria-label', 'Look preview');
+  const lookHeading = document.createElement('div');
+  lookHeading.className = 'rail-heading';
+  const lookTitle = document.createElement('span');
+  lookHeading.append(lookTitle);
+  const lookCard = document.createElement('div');
+  lookCard.className = 'studio-workflow-card';
+  const lookActions = document.createElement('div');
+  lookActions.className = 'studio-workflow-row';
+  const exportLook = document.createElement('button');
+  exportLook.type = 'button';
+  exportLook.className = 'variant-export-btn look-export-btn';
+  exportLook.addEventListener('click', callbacks.onExportLook);
+  const applyLook = document.createElement('button');
+  applyLook.type = 'button';
+  applyLook.addEventListener('click', callbacks.onApplyLook);
+  const lookError = document.createElement('p');
+  lookError.className = 'studio-workflow-note';
+  lookError.setAttribute('role', 'status');
+  lookActions.append(exportLook, applyLook);
+  lookCard.append(lookActions, lookError);
+  lookSection.append(lookHeading, lookCard);
+
   const variantsSection = document.createElement('section');
   variantsSection.className = 'rail-section';
 
   const variantsHeading = document.createElement('div');
   variantsHeading.className = 'rail-heading';
   const variantsTitle = document.createElement('span');
-  variantsTitle.textContent = 'Variants';
+  variantsTitle.textContent = 'Ballot cuts';
   variantsHeading.append(variantsTitle);
 
   const cardsContainer = document.createElement('div');
@@ -296,14 +321,13 @@ export function mountInspectorRail(
     const activeVariant = getActiveVariant(store.getState());
     callbacks.onHeadlineChange(activeVariant.id, headlineInput.value);
   });
-  headlineInput.addEventListener('blur', () => {
-    const activeVariant = getActiveVariant(store.getState());
-    if (headlineInput.value !== activeVariant.sfxText) {
-      headlineInput.value = activeVariant.sfxText;
-    }
-  });
-
   headlineField.append(headlineLabel, headlineInput);
+  const copyStatus = document.createElement('p');
+  copyStatus.className = 'studio-workflow-note';
+  copyStatus.setAttribute('aria-live', 'polite');
+  const directorNote = document.createElement('p');
+  directorNote.className = 'studio-workflow-note';
+  headlineField.append(copyStatus, directorNote);
 
   // Palette swatches
   const paletteField = document.createElement('div');
@@ -320,6 +344,13 @@ export function mountInspectorRail(
   swatchesRow.setAttribute('aria-labelledby', paletteLabelId);
 
   const swatchButtons = new Map<string, HTMLButtonElement>();
+  const kitSwatch = document.createElement('button');
+  kitSwatch.type = 'button';
+  kitSwatch.className = 'palette-swatch';
+  kitSwatch.setAttribute('aria-label', 'Brand kit colors');
+  kitSwatch.addEventListener('click', () => callbacks.onPaletteChange('kit'));
+  swatchButtons.set('kit', kitSwatch);
+  swatchesRow.append(kitSwatch);
   for (const palette of PALETTES) {
     const swatchBtn = document.createElement('button');
     swatchBtn.type = 'button';
@@ -366,7 +397,9 @@ export function mountInspectorRail(
 
   controlsCard.append(headlineField, paletteField, watermarkRow);
   controlsSection.append(controlsHeading, controlsCard);
-  rail.append(variantsSection, controlsSection);
+  const extras = document.createElement('div');
+  extras.className = 'studio-workflow-stack';
+  rail.append(lookSection, variantsSection, controlsSection, extras);
   container.append(rail);
 
   let lastSyncedVariantId: VariantId | null = null;
@@ -380,13 +413,42 @@ export function mountInspectorRail(
     }
 
     const activeVariant = getActiveVariant(state);
+    const look = state.lookPreview;
+    lookSection.hidden = !look;
+    if (look) {
+      const label = STYLE_LABELS[look.stylePreset];
+      const title = `${label} preview`;
+      if (lookTitle.textContent !== title) lookTitle.textContent = title;
+      const exporting = look.progress !== undefined;
+      const exportText = exporting ? `Rendering · ${look.progress}%` : 'Export WebM';
+      if (exportLook.textContent !== exportText) exportLook.textContent = exportText;
+      exportLook.setAttribute('aria-label', `Export ${label} WebM`);
+      exportLook.setAttribute('aria-busy', String(exporting));
+      exportLook.disabled = !state.video || state.isAnalyzing || exporting || !activeVariant.copy.finalSfx?.trim();
+      applyLook.hidden = look.stylePreset === activeVariant.stylePreset;
+      applyLook.disabled = !state.video || state.isAnalyzing || exporting;
+      const applyText = `Use for cut ${activeVariant.id}`;
+      if (applyLook.textContent !== applyText) applyLook.textContent = applyText;
+      lookError.hidden = !look.error;
+      if (lookError.textContent !== (look.error ?? '')) lookError.textContent = look.error ?? '';
+    }
     const variantChanged = activeVariant.id !== lastSyncedVariantId;
     if (variantChanged || document.activeElement !== headlineInput) {
-      if (headlineInput.value !== activeVariant.sfxText) {
-        headlineInput.value = activeVariant.sfxText;
+      if (headlineInput.value !== activeVariant.copy.draftSfx) {
+        headlineInput.value = activeVariant.copy.draftSfx;
       }
     }
     lastSyncedVariantId = activeVariant.id;
+    const { copy } = activeVariant;
+    const feedback = copy.wasBlocked
+      ? `${copy.blockedReason} ${copy.finalSfx ? `Rendered as “${copy.finalSfx}”.` : 'Enter compliant copy to export.'}`
+      : '';
+    if (copyStatus.textContent !== feedback) copyStatus.textContent = feedback;
+    copyStatus.hidden = !feedback;
+    const note = activeVariant.directorNote ? `Director note · ${activeVariant.directorNote}` : '';
+    if (directorNote.textContent !== note) directorNote.textContent = note;
+    directorNote.hidden = !note;
+    kitSwatch.style.setProperty('--swatch-color', state.brandLook.primaryHex);
 
     for (const [paletteId, btn] of swatchButtons) {
       btn.setAttribute('aria-pressed', paletteId === state.activePaletteId ? 'true' : 'false');
@@ -401,6 +463,7 @@ export function mountInspectorRail(
   });
 
   return {
+    extras,
     destroy() {
       unsubscribe();
       rail.remove();

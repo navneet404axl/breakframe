@@ -1,11 +1,19 @@
 import {
-  CINEMA_BUILD_SEC,
+  CINEMA_ACCENT_HOLD_SEC,
   CINEMA_HOLD_SEC,
+  createCinemaTiming,
+  IMPACT_PEAK_LIMIT,
+  motionScoreAt,
+  placeImpactPeak,
+  removeImpactPeak,
   type MotionEnergySample,
 } from '../utils/breakframeEngine';
 import {
+  buildVariantRenderConfig,
   formatShortSec,
   getActiveVariant,
+  studioImpactPeaks,
+  studioPeakEdits,
   type StudioState,
   type StudioStore,
 } from './state';
@@ -210,20 +218,42 @@ export function mountFilmstripTimeline(
   const timecodeEl = document.createElement('span');
   timecodeEl.className = 'timeline-timecode';
 
+  const addBtn = document.createElement('button');
+  addBtn.type = 'button';
+  addBtn.className = 'timeline-reset-btn';
+  addBtn.textContent = 'Add Peak';
+  addBtn.hidden = true;
+
   const resetBtn = document.createElement('button');
   resetBtn.type = 'button';
   resetBtn.className = 'timeline-reset-btn';
   resetBtn.textContent = 'Reset Peak';
 
-  readoutGroup.append(timecodeEl, resetBtn);
+  const removeBtn = document.createElement('button');
+  removeBtn.type = 'button';
+  removeBtn.className = 'timeline-reset-btn';
+  removeBtn.textContent = 'Remove Peak';
+  removeBtn.hidden = true;
+
+  readoutGroup.append(timecodeEl, addBtn, removeBtn, resetBtn);
   header.append(labelGroup, readoutGroup);
+
+  const editStatus = document.createElement('p');
+  editStatus.className = 'timeline-edit-status';
+  editStatus.setAttribute('role', 'status');
+  editStatus.hidden = true;
+  const showEditStatus = (message = '') => {
+    editStatus.textContent = message;
+    editStatus.hidden = !message;
+  };
 
   const track = document.createElement('div');
   track.className = 'timeline-track';
-  track.setAttribute('role', 'slider');
-  track.tabIndex = 0;
-  track.setAttribute('aria-label', 'Impact peak scrubber');
-  track.setAttribute('aria-valuemin', '0');
+  const scrubber = document.createElement('div');
+  scrubber.className = 'timeline-scrubber';
+  scrubber.setAttribute('role', 'slider');
+  scrubber.tabIndex = 0;
+  scrubber.setAttribute('aria-valuemin', '0');
 
   const framesLayer = document.createElement('div');
   framesLayer.className = 'timeline-frames';
@@ -251,9 +281,13 @@ export function mountFilmstripTimeline(
 
   energySvg.append(areaPathEl, linePathEl);
 
-  const impactBracket = document.createElement('div');
-  impactBracket.className = 'timeline-impact-bracket';
-  impactBracket.setAttribute('aria-hidden', 'true');
+  const brackets = Array.from({ length: IMPACT_PEAK_LIMIT }, (_, index) => {
+    const bracket = document.createElement('div');
+    bracket.className = 'timeline-impact-bracket';
+    bracket.dataset.accent = String(index !== 0);
+    bracket.setAttribute('aria-hidden', 'true');
+    return bracket;
+  });
 
   const impactMarker = document.createElement('div');
   impactMarker.className = 'timeline-impact-marker';
@@ -263,18 +297,38 @@ export function mountFilmstripTimeline(
   playhead.className = 'timeline-playhead';
   playhead.setAttribute('aria-hidden', 'true');
 
-  track.append(framesLayer, energySvg, impactBracket, impactMarker, playhead);
-  dock.append(header, track);
+  const markers = Array.from({ length: IMPACT_PEAK_LIMIT }, (_, index) => {
+    const marker = document.createElement('button');
+    marker.type = 'button';
+    marker.className = 'timeline-peak';
+    marker.dataset.peak = String(index);
+    marker.dataset.accent = String(index !== 0);
+    marker.textContent = index === 0 ? 'Freeze' : 'Accent';
+    return marker;
+  });
+
+  track.append(framesLayer, energySvg, ...brackets, impactMarker, scrubber, playhead, ...markers);
+  dock.append(header, track, editStatus);
   container.append(dock);
 
   let destroyed = false;
-  let activePointerId: number | null = null;
+  let drag: {
+    pointerId: number;
+    peakIndex: number | null;
+    offsetSec: number;
+    video: StudioState['video'];
+    originalPeaks: StudioState['impactPeaks'];
+    draftTimeSec?: number;
+  } | null = null;
   let extractionAbort: AbortController | null = null;
 
   let lastTimecodeText = '';
   let lastResetDisabled: boolean | null = null;
   let lastCurveRef: readonly MotionEnergySample[] | null = null;
   let lastCurveDuration = -1;
+  const markerPosition = (timeSec: number, duration: number) => (
+    `clamp(26px, ${(100 * clamp(timeSec / duration, 0, 1)).toFixed(4)}%, calc(100% - 26px))`
+  );
 
   const updateFromState = (state: StudioState, prevState?: StudioState) => {
     if (destroyed) return;
@@ -283,22 +337,39 @@ export function mountFilmstripTimeline(
       extractionAbort?.abort();
       extractionAbort = null;
       framesLayer.replaceChildren();
+      showEditStatus();
     }
 
     const duration = Number.isFinite(state.duration) && state.duration > 0 ? state.duration : 0;
-    const nextTimecodeText = `${formatShortSec(state.peakTimeSec)} / ${formatShortSec(duration)}`;
+    const multi = state.detectedPeaks !== null;
+    const peaks = studioImpactPeaks(state);
+    const selected = peaks[state.selectedPeakIndex];
+    const nextTimecodeText = `${formatShortSec(multi ? state.playheadSec : state.peakTimeSec)} / ${formatShortSec(duration)}`;
     if (nextTimecodeText !== lastTimecodeText) {
       lastTimecodeText = nextTimecodeText;
       timecodeEl.textContent = nextTimecodeText;
     }
 
-    const canReset =
-      duration > 0 && Math.abs(state.peakTimeSec - state.detectedPeakTimeSec) > PEAK_DIFF_EPSILON;
+    const original = state.detectedPeaks;
+    const canReset = duration > 0 && (original
+      ? peaks.length !== original.length || peaks.some((peak, index) => peak.peakTimeSec !== original[index].peakTimeSec
+        || peak.impactX !== original[index].impactX || peak.impactY !== original[index].impactY)
+      : Math.abs(state.peakTimeSec - state.detectedPeakTimeSec) > PEAK_DIFF_EPSILON);
     const nextDisabled = !canReset;
     if (nextDisabled !== lastResetDisabled) {
       lastResetDisabled = nextDisabled;
       resetBtn.disabled = nextDisabled;
     }
+
+    legendText.data = multi
+      ? `${CINEMA_HOLD_SEC.toFixed(2)}s freeze · ${CINEMA_ACCENT_HOLD_SEC.toFixed(2)}s accents`
+      : `0.35x Ramp + ${CINEMA_HOLD_SEC.toFixed(2)}s Freeze`;
+    resetBtn.textContent = multi ? 'Reset Peaks' : 'Reset Peak';
+    addBtn.hidden = !multi;
+    addBtn.disabled = duration <= 0 || state.isAnalyzing;
+    removeBtn.hidden = !multi;
+    removeBtn.disabled = !selected || state.isAnalyzing;
+    scrubber.setAttribute('aria-label', multi ? 'Timeline playhead' : 'Impact peak scrubber');
 
     if (state.motionCurve !== lastCurveRef || duration !== lastCurveDuration) {
       lastCurveRef = state.motionCurve;
@@ -308,85 +379,129 @@ export function mountFilmstripTimeline(
       linePathEl.setAttribute('d', linePath);
     }
 
-    if (duration <= 0) {
-      impactBracket.hidden = true;
-      impactMarker.hidden = true;
-      playhead.hidden = true;
-      track.setAttribute('aria-valuemax', '0');
-      track.setAttribute('aria-valuenow', '0');
-      track.setAttribute('aria-valuetext', '00.00s / 00.00s');
-      return;
-    }
-
-    impactBracket.hidden = false;
-    impactMarker.hidden = false;
-    playhead.hidden = false;
-
     const activeVariant = getActiveVariant(state);
-    const impactSourceSec = clamp(state.peakTimeSec + activeVariant.freezeOffsetSec, 0, duration);
-    const rampStartSec = Math.max(0, impactSourceSec - CINEMA_BUILD_SEC);
-
-    const startPct = (rampStartSec / duration) * 100;
-    const impactPct = (impactSourceSec / duration) * 100;
-    const widthPct = Math.max(0, impactPct - startPct);
-
-    impactBracket.style.left = `${startPct.toFixed(4)}%`;
-    impactBracket.style.width = `${widthPct.toFixed(4)}%`;
-    impactBracket.style.minWidth = '4px';
-
-    impactMarker.style.left = `${impactPct.toFixed(4)}%`;
-
-    const playheadPct = clamp(state.playheadSec / duration, 0, 1) * 100;
-    playhead.style.left = `${playheadPct.toFixed(4)}%`;
-
-    track.setAttribute('aria-valuemax', duration.toFixed(2));
-    track.setAttribute('aria-valuenow', state.peakTimeSec.toFixed(2));
-    track.setAttribute('aria-valuetext', nextTimecodeText);
+    const timing = createCinemaTiming(duration, buildVariantRenderConfig(state, activeVariant));
+    const percent = (time: number) => `${(100 * clamp(time / duration, 0, 1)).toFixed(4)}%`;
+    for (const [index, bracket] of brackets.entries()) {
+      const impact = timing.impacts.find((entry) => entry.peakIndex === index);
+      bracket.hidden = !impact;
+      if (impact) {
+        bracket.style.left = percent(impact.sourceBuildStartSec);
+        bracket.style.width = percent(impact.sourceImpactSec - impact.sourceBuildStartSec);
+      }
+      const peak = peaks[index];
+      const marker = markers[index];
+      marker.hidden = !multi || !peak || duration <= 0;
+      marker.disabled = state.isAnalyzing;
+      if (!marker.hidden) {
+        const draft = drag?.video === state.video && drag.originalPeaks === state.impactPeaks && drag.peakIndex === index
+          ? drag.draftTimeSec : undefined;
+        marker.style.left = markerPosition(draft ?? peak.peakTimeSec, duration);
+        marker.setAttribute('aria-label', `${index === 0 ? 'Full freeze' : 'Accent'} at ${peak.peakTimeSec.toFixed(2)} seconds`);
+        marker.setAttribute('aria-pressed', String(index === state.selectedPeakIndex));
+      }
+    }
+    impactMarker.hidden = multi || !timing.primary;
+    impactMarker.style.left = percent(timing.sourceImpactSec);
+    playhead.hidden = duration <= 0;
+    playhead.style.left = percent(state.playheadSec);
+    scrubber.setAttribute('aria-valuemax', duration.toFixed(2));
+    scrubber.setAttribute('aria-valuenow', (multi ? state.playheadSec : state.peakTimeSec).toFixed(2));
+    scrubber.setAttribute('aria-valuetext', nextTimecodeText);
   };
 
-  const scrubToClientX = (clientX: number) => {
-    const { duration } = store.getState();
-    if (!Number.isFinite(duration) || duration <= 0) return;
-
+  const timeAt = (clientX: number, duration: number) => {
     const rect = track.getBoundingClientRect();
-    if (rect.width <= 0) return;
+    return rect.width > 0 ? clamp((clientX - rect.left) / rect.width, 0, 1) * duration : 0;
+  };
+  const scrub = (state: StudioState, position: number) => {
+    const playheadSec = clamp(position, 0, Math.max(0, state.duration - 0.01));
+    store.setState({ isPlaying: false, playheadSec, ...(state.detectedPeaks === null && { peakTimeSec: playheadSec }) });
+  };
+  const selectPeak = (index: number) => {
+    const state = store.getState();
+    const peak = studioImpactPeaks(state)[index];
+    if (peak) store.setState({ isPlaying: false, selectedPeakIndex: index, playheadSec: peak.peakTimeSec });
+  };
 
-    const ratio = clamp((clientX - rect.left) / rect.width, 0, 1);
-    const maxTime = Math.max(0, duration - 0.01);
-    const timeSec = clamp(ratio * duration, 0, maxTime);
-
-    store.setState({
-      isPlaying: false,
-      peakTimeSec: timeSec,
-      playheadSec: timeSec,
-    });
+  const applyPlacement = (state: StudioState, placement: ReturnType<typeof placeImpactPeak>) => {
+    if (placement.status === 'rejected') {
+      const messages = {
+        limit: 'Three peaks are already set. Remove a peak before adding another.',
+        spacing: 'Peaks need at least 1 second between them.',
+        position: 'Choose a position within the clip.',
+      };
+      showEditStatus(messages[placement.reason]);
+      updateFromState(state);
+      return false;
+    }
+    const { peaks, index } = placement;
+    showEditStatus();
+    store.setState({ ...studioPeakEdits(peaks, index), isPlaying: false, playheadSec: peaks[index].peakTimeSec });
+    return true;
+  };
+  const movePeak = (state: StudioState, index: number, position: number) => {
+    const peaks = studioImpactPeaks(state);
+    const peak = peaks[index];
+    const peakTimeSec = clamp(position, 0, Math.max(0, state.duration - 0.01));
+    if (!peak || Math.abs(peakTimeSec - peak.peakTimeSec) < 0.0001) {
+      updateFromState(state);
+      return;
+    }
+    applyPlacement(state, placeImpactPeak(peaks, { ...peak, peakTimeSec }, state.duration, index));
+  };
+  const onAddClick = () => {
+    const state = store.getState();
+    if (state.detectedPeaks === null || state.isAnalyzing || state.duration <= 0) return;
+    const peaks = studioImpactPeaks(state);
+    const selected = peaks[state.selectedPeakIndex];
+    const peakTimeSec = clamp(state.playheadSec, 0, Math.max(0, state.duration - 0.01));
+    const point = { peakTimeSec, impactX: selected?.impactX ?? 0.5, impactY: selected?.impactY ?? 0.5,
+      motionScore: motionScoreAt(state.motionCurve, peakTimeSec) };
+    if (applyPlacement(state, placeImpactPeak(peaks, point, state.duration))) {
+      markers[peaks.length].focus({ preventScroll: true });
+    }
   };
 
   const onPointerDown = (event: PointerEvent) => {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
-    const { duration } = store.getState();
-    if (!Number.isFinite(duration) || duration <= 0) return;
+    const state = store.getState();
+    if (state.duration <= 0 || state.isAnalyzing || drag) return;
+    const marker = event.target instanceof HTMLElement ? event.target.closest<HTMLButtonElement>('button[data-peak]') : null;
+    const peakIndex = marker ? Number(marker.dataset.peak) : null;
+    const point = timeAt(event.clientX, state.duration);
+    const peak = peakIndex === null ? undefined : studioImpactPeaks(state)[peakIndex];
 
     event.preventDefault();
-    track.focus({ preventScroll: true });
-    activePointerId = event.pointerId;
+    (marker ?? scrubber).focus({ preventScroll: true });
+    drag = { pointerId: event.pointerId, peakIndex, offsetSec: peak ? peak.peakTimeSec - point : 0,
+      video: state.video, originalPeaks: state.impactPeaks };
     track.dataset.scrubbing = 'true';
     try {
       track.setPointerCapture(event.pointerId);
     } catch {
       // Ignore if pointer capture is unavailable in synthetic test environments.
     }
-    scrubToClientX(event.clientX);
+    if (peakIndex === null) scrub(state, point);
+    else selectPeak(peakIndex);
   };
 
   const onPointerMove = (event: PointerEvent) => {
-    if (activePointerId !== event.pointerId) return;
-    scrubToClientX(event.clientX);
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const state = store.getState();
+    const point = timeAt(event.clientX, state.duration);
+    if (drag.video !== state.video) return;
+    if (drag.peakIndex === null) scrub(state, point);
+    else if (drag.originalPeaks === state.impactPeaks) {
+      drag.draftTimeSec = clamp(point + drag.offsetSec, 0, Math.max(0, state.duration - 0.01));
+      markers[drag.peakIndex].style.left = markerPosition(drag.draftTimeSec, state.duration);
+    }
   };
 
   const onPointerEnd = (event: PointerEvent) => {
-    if (activePointerId !== event.pointerId) return;
-    activePointerId = null;
+    if (drag?.pointerId !== event.pointerId) return;
+    const finished = drag;
+    drag = null;
     delete track.dataset.scrubbing;
     try {
       if (track.hasPointerCapture(event.pointerId)) {
@@ -395,11 +510,19 @@ export function mountFilmstripTimeline(
     } catch {
       // Ignore release errors when pointer already left capture.
     }
+    if (finished.peakIndex === null) return;
+    const state = store.getState();
+    if (event.type === 'pointerup' && finished.draftTimeSec !== undefined
+      && finished.video === state.video && finished.originalPeaks === state.impactPeaks) {
+      movePeak(state, finished.peakIndex, timeAt(event.clientX, state.duration) + finished.offsetSec);
+    } else {
+      updateFromState(state);
+    }
   };
 
   const onTrackKeyDown = (event: KeyboardEvent) => {
     const state = store.getState();
-    if (!Number.isFinite(state.duration) || state.duration <= 0) return;
+    if (state.duration <= 0 || state.isAnalyzing) return;
 
     const maxTime = Math.max(0, state.duration - 0.01);
     let nextSec: number | null = null;
@@ -407,7 +530,8 @@ export function mountFilmstripTimeline(
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
       const step = event.shiftKey ? 0.1 : 0.02;
       const delta = event.key === 'ArrowRight' ? step : -step;
-      nextSec = clamp(state.peakTimeSec + delta, 0, maxTime);
+      const position = state.detectedPeaks === null ? state.peakTimeSec : state.playheadSec;
+      nextSec = clamp(position + delta, 0, maxTime);
     } else if (event.key === 'Home') {
       nextSec = 0;
     } else if (event.key === 'End') {
@@ -417,16 +541,47 @@ export function mountFilmstripTimeline(
     if (nextSec === null) return;
     event.preventDefault();
 
-    store.setState({
-      isPlaying: false,
-      peakTimeSec: nextSec,
-      playheadSec: nextSec,
-    });
+    scrub(state, nextSec);
   };
+
+  const removePeak = (index: number) => {
+    const state = store.getState();
+    const current = studioImpactPeaks(state);
+    const peaks = removeImpactPeak(current, index);
+    if (peaks === current) return;
+    const next = Math.max(0, Math.min(index, peaks.length - 1));
+    showEditStatus();
+    store.setState({ ...studioPeakEdits(peaks, next), isPlaying: false, playheadSec: peaks[next]?.peakTimeSec ?? state.playheadSec });
+    (peaks.length ? markers[next] : scrubber).focus({ preventScroll: true });
+  };
+  const onRemoveClick = () => removePeak(store.getState().selectedPeakIndex);
+
+  for (const [index, marker] of markers.entries()) {
+    marker.addEventListener('click', () => selectPeak(index));
+    marker.addEventListener('keydown', (event) => {
+      const state = store.getState();
+      const time = studioImpactPeaks(state)[index]?.peakTimeSec;
+      if (time === undefined || state.isAnalyzing) return;
+      if (event.key === 'Delete' || event.key === 'Backspace') {
+        event.preventDefault();
+        removePeak(index);
+      } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        event.preventDefault();
+        const step = (event.shiftKey ? 0.1 : 0.02) * (event.key === 'ArrowRight' ? 1 : -1);
+        movePeak(state, index, time + step);
+      }
+    });
+  }
 
   const onResetClick = () => {
     const state = store.getState();
     if (!Number.isFinite(state.duration) || state.duration <= 0) return;
+    showEditStatus();
+    if (state.detectedPeaks) {
+      store.setState({ ...studioPeakEdits(state.detectedPeaks, 0), isPlaying: false,
+        playheadSec: state.detectedPeaks[0]?.peakTimeSec ?? 0 });
+      return;
+    }
     const detected = clamp(state.detectedPeakTimeSec, 0, Math.max(0, state.duration - 0.01));
     store.setState({
       peakTimeSec: detected,
@@ -439,8 +594,10 @@ export function mountFilmstripTimeline(
   track.addEventListener('pointerup', onPointerEnd);
   track.addEventListener('pointercancel', onPointerEnd);
   track.addEventListener('lostpointercapture', onPointerEnd);
-  track.addEventListener('keydown', onTrackKeyDown);
+  scrubber.addEventListener('keydown', onTrackKeyDown);
   resetBtn.addEventListener('click', onResetClick);
+  addBtn.addEventListener('click', onAddClick);
+  removeBtn.addEventListener('click', onRemoveClick);
 
   const unsubscribe = store.subscribe(updateFromState);
   updateFromState(store.getState());
@@ -554,8 +711,10 @@ export function mountFilmstripTimeline(
     track.removeEventListener('pointerup', onPointerEnd);
     track.removeEventListener('pointercancel', onPointerEnd);
     track.removeEventListener('lostpointercapture', onPointerEnd);
-    track.removeEventListener('keydown', onTrackKeyDown);
+    scrubber.removeEventListener('keydown', onTrackKeyDown);
     resetBtn.removeEventListener('click', onResetClick);
+    addBtn.removeEventListener('click', onAddClick);
+    removeBtn.removeEventListener('click', onRemoveClick);
     dock.remove();
   }
 

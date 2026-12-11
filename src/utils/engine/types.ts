@@ -1,10 +1,15 @@
-export interface VariantRenderConfig {
+export interface ImpactPoint {
+  readonly peakTimeSec: number;
+  readonly impactX: number;
+  readonly impactY: number;
+  readonly motionScore?: number;
+}
+
+export interface VariantRenderConfig extends ImpactPoint {
   slot: 'A' | 'B' | 'C';
-  stylePreset: 'halftone_comic' | 'black_ink' | 'neon_pulse';
+  stylePreset: 'black_ink' | 'manga_impact' | 'painted_cel' | 'oil_paint' | 'retro_comic' | 'neon_pulse' | 'halftone_comic';
   freezeOffsetSec: number; // e.g., -0.10, 0.00, 0.04
-  peakTimeSec: number;
-  impactX: number; // 0.0 to 1.0
-  impactY: number; // 0.0 to 1.0
+  impactPeaks?: readonly ImpactPoint[]; // Main freeze first. An empty list plays without an effect.
   sfxText: string; // e.g., "CLUTCH!"
   primaryHex: string; // e.g., "#10B981"
   accentHex: string; // e.g., "#FACC15"
@@ -28,12 +33,13 @@ export interface PeakDetectionResult {
 
 export type MotionType = 'aerial' | 'strike' | 'drop' | 'burst';
 
-export interface PeakCandidate {
-  peakTimeSec: number;
-  impactX: number;
-  impactY: number;
+export interface PeakCandidate extends ImpactPoint {
   score: number;
-  previewDataUrl: string;
+  previewDataUrl?: string;
+}
+
+export interface MotionImpactSample extends PeakCandidate {
+  readonly motionEnergy: number;
 }
 
 export interface MotionEnergySample {

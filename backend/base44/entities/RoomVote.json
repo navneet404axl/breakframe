@@ -1,0 +1,22 @@
+{
+  "name": "RoomVote",
+  "type": "object",
+  "properties": {
+    "project_id": { "type": "string" },
+    "vote_session_id": { "type": "string" },
+    "creative_revision": { "type": "integer", "minimum": 0 },
+    "creative_fingerprint": { "type": "string" },
+    "voter_session_id": { "type": "string" },
+    "choice": { "type": "string", "enum": ["RAW", "A", "B", "C"] }
+  },
+  "required": [
+    "project_id", "vote_session_id", "creative_revision", "creative_fingerprint",
+    "voter_session_id", "choice"
+  ],
+  "rls": {
+    "create": false,
+    "read": false,
+    "update": false,
+    "delete": false
+  }
+}

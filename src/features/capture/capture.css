@@ -1,0 +1,79 @@
+.bf-capture-panel {
+  display: grid;
+  align-content: start;
+  gap: 1rem;
+  width: min(100% - 2rem, 26rem);
+  margin: clamp(2rem, 12vh, 7rem) auto;
+  padding: clamp(1.25rem, 5vw, 2rem);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+}
+
+.bf-capture-panel h1,
+.bf-capture-panel h2,
+.bf-capture-panel p {
+  margin: 0;
+}
+
+.bf-capture-status {
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.bf-capture-actions {
+  display: grid;
+  gap: .625rem;
+}
+
+.bf-capture-panel [hidden] {
+  display: none;
+}
+
+.bf-capture-panel button {
+  min-height: 44px;
+  padding: .65rem 1rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--bg-control);
+  color: var(--text-primary);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bf-capture-panel button:first-child,
+.bf-capture-panel button:last-child:not([hidden]) {
+  background: var(--pastel-peach);
+  color: var(--text-on-pastel);
+}
+
+.bf-capture-panel button:disabled {
+  opacity: .55;
+  cursor: default;
+}
+
+.bf-capture-inline {
+  width: auto;
+  margin: 0;
+  padding: 1rem;
+}
+
+.bf-capture-share {
+  display: grid;
+  justify-items: start;
+  gap: .625rem;
+}
+
+.bf-capture-share canvas {
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
+  image-rendering: pixelated;
+}
+
+.bf-capture-share a {
+  color: var(--pastel-sky);
+}

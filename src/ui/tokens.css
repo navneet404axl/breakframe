@@ -307,17 +307,6 @@ button:disabled {
   font-weight: 600;
 }
 
-.switcher-index {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  font-size: 13px;
-  opacity: 0.72;
-}
-
-.switcher-btn[aria-pressed="true"] .switcher-index {
-  opacity: 1;
-}
-
 .header-right {
   display: flex;
   align-items: center;
@@ -1050,6 +1039,7 @@ button:disabled {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  flex-wrap: wrap;
 }
 
 .timeline-label-group {
@@ -1084,6 +1074,13 @@ button:disabled {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex-wrap: wrap;
+}
+
+.timeline-edit-status {
+  margin: 0;
+  color: var(--pastel-peach);
+  font-size: 12px;
 }
 
 .timeline-timecode {
@@ -1149,6 +1146,57 @@ button:disabled {
   border-left: 2px solid var(--pastel-peach);
   border-right: 2px solid var(--pastel-peach);
   pointer-events: none;
+  min-width: 4px;
+}
+
+.timeline-impact-bracket[data-accent='true'] {
+  background: #bae0f52b;
+  border-color: var(--pastel-sky);
+}
+
+.timeline-impact-bracket[data-accent='true']::before {
+  background: var(--pastel-sky);
+}
+
+.timeline-scrubber {
+  position: absolute;
+  inset: 0;
+  cursor: ew-resize;
+}
+
+.timeline-scrubber:focus-visible {
+  outline: 2px solid var(--pastel-sky);
+  outline-offset: -2px;
+}
+
+.timeline-peak {
+  position: absolute;
+  z-index: 5;
+  bottom: 5px;
+  transform: translateX(-50%);
+  min-height: 26px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--pastel-peach);
+  color: var(--text-on-pastel);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: grab;
+  touch-action: none;
+}
+
+.timeline-peak[data-accent='true'] {
+  background: var(--pastel-sky);
+}
+
+.timeline-peak[aria-pressed='true'] {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
+}
+
+.timeline-peak:active {
+  cursor: grabbing;
 }
 
 .timeline-impact-bracket::before {
@@ -1519,18 +1567,34 @@ button:disabled {
   }
 }
 
-@media (max-width: 680px) {
+@media (max-width: 1100px) {
   .studio-header {
     height: auto;
     min-height: var(--header-height);
     padding: 10px 14px;
-    grid-template-columns: 1fr auto;
+    grid-template-columns: minmax(0, 1fr) auto;
     row-gap: 10px;
   }
 
   .header-switcher {
     grid-column: 1 / -1;
+    grid-row: 2;
     justify-self: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+
+  .header-right {
+    grid-column: 2;
+    grid-row: 1;
+  }
+}
+
+@media (max-width: 680px) {
+  .header-left {
+    flex-wrap: wrap;
+    gap: 5px;
   }
 
   .clip-meta-badge {

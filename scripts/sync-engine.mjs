@@ -1,7 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import ts from 'typescript';
 
-const modules = ['types', 'corsAndPeak', 'cinemaTiming', 'canvasShaders', 'audioAndExport'];
+const modules = ['types', 'impactPeaks', 'corsAndPeak', 'cinemaTiming', 'illustratedLooks', 'canvasShaders', 'audioAndExport'];
 const utilityDir = new URL('../src/utils/', import.meta.url);
 const target = new URL('breakframeEngine.ts', utilityDir);
 

@@ -1,13 +1,21 @@
 import {
+  cinemaFoleyLead,
   createCinemaTiming,
-  renderVariantFrame,
+  previewCinemaImpact,
+  renderCinemaTimelineFrame,
+  resetCinemaFreeze,
   sampleCinemaTiming,
+  scheduleCinemaFoley,
+  sourceTimeToCinemaPosition,
   type CinemaTiming,
 } from '../utils/breakframeEngine';
 import {
-  buildVariantRenderConfig,
+  buildActiveRenderConfig,
   formatTimecode,
   getActiveVariant,
+  STYLE_LABELS,
+  studioImpactPeaks,
+  studioPeakEdits,
   type StudioState,
   type StudioStore,
   type StudioVariant,
@@ -22,10 +30,7 @@ export interface HeroStageHandle {
 
 const CANVAS_WIDTH = 720;
 const CANVAS_HEIGHT = 1280;
-const HERO_HOLD_PREVIEW_OFFSET = 0.32;
 const REPLAY_LEAD_SEC = 0.85;
-const WHOOSH_LEAD_SEC = 0.55;
-const SUB_TAIL_SEC = 0.5;
 const HOLD_COMPARE_THRESHOLD_MS = 200;
 const RETICLE_MIN = 0.06;
 const RETICLE_MAX = 0.94;
@@ -166,52 +171,13 @@ function emptyTiming(): CinemaTiming {
     releaseSec: 0,
     releaseEndSec: 0,
     duration: 0,
+    impacts: [],
+    primary: null,
   };
 }
 
-function sourceTimeToTimelinePos(timing: CinemaTiming, sourceSec: number): number {
-  if (timing.duration <= 0 || timing.sourceDuration <= 0) return 0;
-  const clampedSource = clamp(sourceSec, 0, timing.sourceDuration);
-  if (Math.abs(clampedSource - timing.sourceImpactSec) < 0.005) {
-    return Math.min(timing.duration, timing.impactSec + HERO_HOLD_PREVIEW_OFFSET);
-  }
-  if (clampedSource <= timing.buildStartSec) {
-    return clampedSource;
-  }
-  if (clampedSource < timing.sourceImpactSec) {
-    let low = timing.buildStartSec;
-    let high = timing.impactSec;
-    for (let i = 0; i < 12; i += 1) {
-      const mid = (low + high) / 2;
-      if (sampleCinemaTiming(timing, mid).sourceTime < clampedSource) {
-        low = mid;
-      } else {
-        high = mid;
-      }
-    }
-    return (low + high) / 2;
-  }
-
-  const releaseEndSource = sampleCinemaTiming(timing, timing.releaseEndSec).sourceTime;
-  if (clampedSource <= releaseEndSource) {
-    let low = timing.releaseSec;
-    let high = timing.releaseEndSec;
-    for (let i = 0; i < 12; i += 1) {
-      const mid = (low + high) / 2;
-      if (sampleCinemaTiming(timing, mid).sourceTime < clampedSource) {
-        low = mid;
-      } else {
-        high = mid;
-      }
-    }
-    return (low + high) / 2;
-  }
-
-  return clamp(
-    timing.releaseEndSec + (clampedSource - releaseEndSource),
-    timing.releaseEndSec,
-    timing.duration,
-  );
+function selectedCinemaImpact(state: StudioState, timing: CinemaTiming) {
+  return timing.impacts.find((impact) => impact.peakIndex === state.selectedPeakIndex) ?? timing.primary;
 }
 
 function drawCroppedRawFrame(ctx: CanvasRenderingContext2D, video: HTMLVideoElement): void {
@@ -249,7 +215,7 @@ function renderFieldsChanged(a: StudioVariant, b: StudioVariant): boolean {
   return (
     a.stylePreset !== b.stylePreset ||
     a.freezeOffsetSec !== b.freezeOffsetSec ||
-    a.sfxText !== b.sfxText ||
+    a.copy.finalSfx !== b.copy.finalSfx ||
     a.label !== b.label ||
     a.index !== b.index
   );
@@ -500,7 +466,7 @@ export function mountHeroStage(
   // Web Audio foley preview state
   let audioCtx: AudioContext | null = null;
   let masterGain: GainNode | null = null;
-  let foleyScheduledForPass = false;
+  const scheduledFoley = new Set<number>();
 
   // Pointer drag states
   let splitDragPointerId: number | null = null;
@@ -515,9 +481,7 @@ export function mountHeroStage(
   function computeTiming(state: StudioState): CinemaTiming {
     const duration = getSourceDuration(state);
     if (!state.video || duration <= 0) return emptyTiming();
-    const variant = getActiveVariant(state);
-    const config = buildVariantRenderConfig(state, variant);
-    return createCinemaTiming(duration, config);
+    return createCinemaTiming(duration, buildActiveRenderConfig(state));
   }
 
   function clearCanvas(ctx: CanvasRenderingContext2D): void {
@@ -540,6 +504,7 @@ export function mountHeroStage(
   }
 
   function silenceFoley(): void {
+    scheduledFoley.clear();
     if (!audioCtx || !masterGain) return;
     const now = audioCtx.currentTime;
     masterGain.gain.cancelScheduledValues(now);
@@ -549,80 +514,19 @@ export function mountHeroStage(
     }
   }
 
-  function schedulePreviewFoley(timeUntilImpactSec: number): void {
+  function schedulePreviewFoley(timing: CinemaTiming): void {
     const state = store.getState();
     if (state.isMuted || !state.isPlaying) return;
+    const context = ensureAudioContext(false);
+    if (!context || !masterGain || context.state !== 'running') return;
 
-    const ctx = ensureAudioContext(false);
-    if (!ctx || !masterGain || ctx.state !== 'running') return;
-
-    const now = ctx.currentTime;
-    masterGain.gain.cancelScheduledValues(now);
-    masterGain.gain.setValueAtTime(1, now);
-
-    const lead = Math.max(0, timeUntilImpactSec);
-    const hit = now + lead;
-
-    if (lead > 0.02) {
-      const noiseDur = Math.min(WHOOSH_LEAD_SEC, lead);
-      const buffer = ctx.createBuffer(1, Math.max(1, Math.ceil(ctx.sampleRate * noiseDur)), ctx.sampleRate);
-      const samples = buffer.getChannelData(0);
-      for (let i = 0; i < samples.length; i += 1) {
-        samples[i] = Math.random() * 2 - 1;
-      }
-
-      const whoosh = ctx.createBufferSource();
-      whoosh.buffer = buffer;
-
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.Q.value = 1.2;
-      filter.frequency.setValueAtTime(180, now);
-      filter.frequency.exponentialRampToValueAtTime(4800, hit);
-
-      const envelope = ctx.createGain();
-      envelope.gain.setValueAtTime(0.001, now);
-      envelope.gain.exponentialRampToValueAtTime(0.4, now + noiseDur * 0.92);
-      envelope.gain.exponentialRampToValueAtTime(0.001, hit);
-
-      whoosh.connect(filter).connect(envelope).connect(masterGain);
-      whoosh.start(now);
-      whoosh.stop(hit);
+    for (const impact of timing.impacts) {
+      const lead = cinemaFoleyLead(impact.primary);
+      if (scheduledFoley.has(impact.peakIndex) || timelinePos < Math.max(0, impact.impactSec - lead)
+        || timelinePos > impact.impactSec + 0.05) continue;
+      scheduleCinemaFoley(context, masterGain, impact.impactSec, timelinePos, impact.primary);
+      scheduledFoley.add(impact.peakIndex);
     }
-
-    const sub = ctx.createOscillator();
-    const subGain = ctx.createGain();
-    sub.type = 'sine';
-    sub.frequency.setValueAtTime(110, hit);
-    sub.frequency.exponentialRampToValueAtTime(38, hit + SUB_TAIL_SEC);
-    subGain.gain.setValueAtTime(0.001, hit);
-    subGain.gain.linearRampToValueAtTime(0.72, hit + 0.008);
-    subGain.gain.exponentialRampToValueAtTime(0.001, hit + SUB_TAIL_SEC);
-    sub.connect(subGain).connect(masterGain);
-    sub.start(hit);
-    sub.stop(hit + SUB_TAIL_SEC);
-
-    const clickBuffer = ctx.createBuffer(1, Math.max(1, Math.ceil(ctx.sampleRate * 0.026)), ctx.sampleRate);
-    const clickSamples = clickBuffer.getChannelData(0);
-    for (let i = 0; i < clickSamples.length; i += 1) {
-      clickSamples[i] = Math.random() * 2 - 1;
-    }
-    const click = ctx.createBufferSource();
-    click.buffer = clickBuffer;
-
-    const clickFilter = ctx.createBiquadFilter();
-    clickFilter.type = 'highpass';
-    clickFilter.frequency.value = 2200;
-
-    const clickGain = ctx.createGain();
-    clickGain.gain.setValueAtTime(0.37, hit);
-    clickGain.gain.exponentialRampToValueAtTime(0.001, hit + 0.026);
-
-    click.connect(clickFilter).connect(clickGain).connect(masterGain);
-    click.start(hit);
-    click.stop(hit + 0.026);
-
-    foleyScheduledForPass = true;
   }
 
   function seekVideoPaused(video: HTMLVideoElement, targetSec: number): void {
@@ -631,7 +535,7 @@ export function mountHeroStage(
     const clamped = clamp(targetSec, 0, maxSec);
     expectedPausedSourceTime = clamped;
 
-    if (Math.abs(video.currentTime - clamped) > 0.004) {
+    if (Math.abs(video.currentTime - clamped) > 0.0001) {
       needsFreezeResetAfterSeek = true;
       try {
         video.currentTime = clamped;
@@ -641,13 +545,21 @@ export function mountHeroStage(
     }
   }
 
+  function seekTimelinePosition(video: HTMLVideoElement, timing: CinemaTiming, position: number): void {
+    timelinePos = clamp(position, 0, timing.duration);
+    const sample = sampleCinemaTiming(timing, timelinePos);
+    seekVideoPaused(video, sample.sourceTime + (sample.rate === 0 ? 0.00005 : 0));
+    renderCurrentFrame();
+  }
+
   function updateHudBadges(state: StudioState, timing: CinemaTiming): void {
     const hasVideo = Boolean(state.video) && timing.duration > 0;
     hudTop.hidden = !hasVideo || state.isComparingRaw;
     if (!hasVideo) return;
 
     const variant = getActiveVariant(state);
-    const nextVariantLabel = `${variant.index} · ${variant.label.toUpperCase()}`;
+    const nextVariantLabel = state.lookPreview ? STYLE_LABELS[state.lookPreview.stylePreset].toUpperCase()
+      : `${variant.id} · ${variant.label.toUpperCase()}`;
     if (variantBadge.textContent !== nextVariantLabel) {
       variantBadge.textContent = nextVariantLabel;
     }
@@ -697,9 +609,11 @@ export function mountHeroStage(
     splitLine.setAttribute('aria-valuenow', String(Math.round(splitPct)));
 
     // Reticle overlay
-    reticle.hidden = !hasVideo;
-    const xNorm = clamp(state.impactX, RETICLE_MIN, RETICLE_MAX);
-    const yNorm = clamp(state.impactY, RETICLE_MIN, RETICLE_MAX);
+    const peaks = studioImpactPeaks(state);
+    const selected = peaks[state.selectedPeakIndex] ?? peaks[0];
+    reticle.hidden = !hasVideo || !selected;
+    const xNorm = clamp(selected?.impactX ?? 0.5, RETICLE_MIN, RETICLE_MAX);
+    const yNorm = clamp(selected?.impactY ?? 0.5, RETICLE_MIN, RETICLE_MAX);
     reticle.style.left = `${(xNorm * 100).toFixed(2)}%`;
     reticle.style.top = `${(yNorm * 100).toFixed(2)}%`;
     reticle.setAttribute('aria-valuetext', `${xNorm.toFixed(2)}, ${yNorm.toFixed(2)}`);
@@ -738,9 +652,9 @@ export function mountHeroStage(
     const state = store.getState();
     const video = state.video;
     const timing = computeTiming(state);
-    updateHudBadges(state, timing);
 
     if (!video || timing.duration <= 0) {
+      updateHudBadges(state, timing);
       clearCanvas(gradedCtx);
       clearCanvas(rawCtx);
       clearCanvas(displayCtx);
@@ -749,32 +663,20 @@ export function mountHeroStage(
       return;
     }
 
-    const variant = getActiveVariant(state);
-    const config = buildVariantRenderConfig(state, variant);
-    const clampedPos = clamp(timelinePos, 0, timing.duration);
-    const currentTimeSec = timing.sourceImpactSec + (clampedPos - timing.impactSec);
-    const hasVideoData = video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.videoWidth > 0;
-
-    if (hasVideoData && !video.seeking) {
+    const config = buildActiveRenderConfig(state);
+    const position = clamp(timelinePos, 0, timing.duration);
+    if (!video.seeking && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.videoWidth > 0) {
       if (needsFreezeResetAfterSeek) {
         needsFreezeResetAfterSeek = false;
-        const resetTimeSec = Math.max(0, config.peakTimeSec + config.freezeOffsetSec) - 0.001;
-        renderVariantFrame(gradedCtx, video, config, resetTimeSec);
+        resetCinemaFreeze(gradedCtx);
       }
       drawCroppedRawFrame(rawCtx, video);
+      renderCinemaTimelineFrame(gradedCtx, video, config, timing, position);
       hasRawFrame = true;
-      renderVariantFrame(gradedCtx, video, config, currentTimeSec);
       hasGradedFrame = true;
-    } else if (!hasGradedFrame && hasVideoData) {
-      drawCroppedRawFrame(rawCtx, video);
-      hasRawFrame = true;
-      renderVariantFrame(gradedCtx, video, config, currentTimeSec);
-      hasGradedFrame = true;
-    } else if (hasGradedFrame && !video.seeking) {
-      renderVariantFrame(gradedCtx, video, config, currentTimeSec);
-    } else if (hasGradedFrame && holdingVideo) {
-      // During freeze hold, renderVariantFrame uses its cached frozen impact frame safely.
-      renderVariantFrame(gradedCtx, video, config, currentTimeSec);
+      updateHudBadges(state, timing);
+    } else if (video.seeking) {
+      timingBadge.textContent = 'Seeking…';
     }
 
     compositeDisplayCanvas(state);
@@ -799,14 +701,7 @@ export function mountHeroStage(
     if (rate === 0) {
       if (!holdingVideo) {
         video.pause();
-        if (Math.abs(video.currentTime - timing.sourceImpactSec) > 0.015) {
-          needsFreezeResetAfterSeek = true;
-          try {
-            video.currentTime = timing.sourceImpactSec;
-          } catch {
-            // Ignore seek failures.
-          }
-        }
+        seekVideoPaused(video, sourceTime + 0.00005);
         holdingVideo = true;
       }
       return;
@@ -835,7 +730,8 @@ export function mountHeroStage(
 
     if (video.paused && !playPending) {
       playPending = true;
-      video.muted = store.getState().isMuted;
+      const state = store.getState();
+      video.muted = state.isMuted || state.impactPeaks !== null;
       void video
         .play()
         .catch(() => {
@@ -875,7 +771,7 @@ export function mountHeroStage(
     timelinePos += dt;
     if (timelinePos >= timing.duration) {
       timelinePos = 0;
-      foleyScheduledForPass = false;
+      scheduledFoley.clear();
       holdingVideo = false;
       needsFreezeResetAfterSeek = true;
       try {
@@ -885,18 +781,7 @@ export function mountHeroStage(
       }
     }
 
-    if (timelinePos < Math.max(0, timing.impactSec - WHOOSH_LEAD_SEC - 0.08)) {
-      foleyScheduledForPass = false;
-    }
-
-    if (
-      !state.isMuted &&
-      !foleyScheduledForPass &&
-      timelinePos >= Math.max(0, timing.impactSec - WHOOSH_LEAD_SEC) &&
-      timelinePos <= timing.impactSec + 0.05
-    ) {
-      schedulePreviewFoley(timing.impactSec - timelinePos);
-    }
+    schedulePreviewFoley(timing);
 
     syncVideoDuringPlayback(video, timing, timelinePos);
 
@@ -931,7 +816,8 @@ export function mountHeroStage(
     if (state.video !== attachedVideo) return;
 
     if (state.isPlaying) {
-      if (holdingVideo && Math.abs(attachedVideo.currentTime - computeTiming(state).sourceImpactSec) < 0.08) {
+      const sample = sampleCinemaTiming(computeTiming(state), timelinePos);
+      if (holdingVideo && Math.abs(attachedVideo.currentTime - sample.sourceTime) < 0.008) {
         needsFreezeResetAfterSeek = true;
         renderCurrentFrame();
       }
@@ -980,9 +866,9 @@ export function mountHeroStage(
     const timing = computeTiming(state);
     if (timing.duration <= 0) return;
 
-    timelinePos = Math.max(0, timing.impactSec - REPLAY_LEAD_SEC);
+    timelinePos = state.impactPeaks !== null ? 0 : Math.max(0, timing.impactSec - REPLAY_LEAD_SEC);
     hasPlayedOnce = true;
-    foleyScheduledForPass = false;
+    scheduledFoley.clear();
     holdingVideo = false;
     lastNow = 0;
 
@@ -1003,9 +889,7 @@ export function mountHeroStage(
       isInternalPlayheadUpdate = false;
     }
 
-    if (!state.isMuted && timelinePos >= Math.max(0, timing.impactSec - WHOOSH_LEAD_SEC)) {
-      schedulePreviewFoley(timing.impactSec - timelinePos);
-    }
+    schedulePreviewFoley(timing);
     startPlaybackLoop();
   }
 
@@ -1164,12 +1048,24 @@ export function mountHeroStage(
   splitLine.addEventListener('keydown', onSplitKeyDown);
 
   // Subject reticle drag & keyboard nudge
+  function positionReticle(impactX: number, impactY: number): void {
+    const state = store.getState();
+    if (state.detectedPeaks === null) {
+      store.setState({ impactX, impactY });
+      return;
+    }
+    const peaks = studioImpactPeaks(state);
+    const index = state.selectedPeakIndex;
+    if (!peaks[index] || (peaks[index].impactX === impactX && peaks[index].impactY === impactY)) return;
+    store.setState(studioPeakEdits(peaks.map((peak, at) => at === index ? { ...peak, impactX, impactY } : peak), index));
+  }
+
   function updateReticleFromClientPos(clientX: number, clientY: number): void {
     const rect = monitorFrame.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     const impactX = clamp((clientX - rect.left) / rect.width, RETICLE_MIN, RETICLE_MAX);
     const impactY = clamp((clientY - rect.top) / rect.height, RETICLE_MIN, RETICLE_MAX);
-    store.setState({ impactX, impactY });
+    positionReticle(impactX, impactY);
   }
 
   const onReticlePointerDown = (event: PointerEvent) => {
@@ -1217,10 +1113,11 @@ export function mountHeroStage(
     else return;
 
     event.preventDefault();
-    store.setState({
-      impactX: clamp(state.impactX + dx, RETICLE_MIN, RETICLE_MAX),
-      impactY: clamp(state.impactY + dy, RETICLE_MIN, RETICLE_MAX),
-    });
+    const selected = studioImpactPeaks(state)[state.selectedPeakIndex];
+    if (selected) positionReticle(
+      clamp(selected.impactX + dx, RETICLE_MIN, RETICLE_MAX),
+      clamp(selected.impactY + dy, RETICLE_MIN, RETICLE_MAX),
+    );
   };
 
   reticle.addEventListener('pointerdown', onReticlePointerDown);
@@ -1234,16 +1131,16 @@ export function mountHeroStage(
     if (destroyed) return;
 
     // Ignore playhead-only notifications triggered by our own rAF loop.
-    if (isInternalPlayheadUpdate) {
-      updateHudBadges(state, computeTiming(state));
-      return;
-    }
+    if (isInternalPlayheadUpdate) return;
 
     const videoChanged = state.video !== prevState.video;
     const activeVariantChanged = state.activeVariantId !== prevState.activeVariantId;
+    const lookChanged = state.lookPreview?.stylePreset !== prevState.lookPreview?.stylePreset;
     const peakChanged = state.peakTimeSec !== prevState.peakTimeSec;
+    const peakListChanged = state.impactPeaks !== prevState.impactPeaks;
+    const selectionChanged = state.selectedPeakIndex !== prevState.selectedPeakIndex;
     const reticleChanged = state.impactX !== prevState.impactX || state.impactY !== prevState.impactY;
-    const paletteChanged = state.activePaletteId !== prevState.activePaletteId;
+    const paletteChanged = state.brandLook !== prevState.brandLook || state.logoUrl !== prevState.logoUrl;
     const safeZonesChanged = state.showSafeZones !== prevState.showSafeZones;
     const watermarkChanged = state.showWatermark !== prevState.showWatermark;
     const phoneFeedChanged = state.showPhoneFeedOverlay !== prevState.showPhoneFeedOverlay;
@@ -1264,7 +1161,10 @@ export function mountHeroStage(
     if (
       !videoChanged &&
       !activeVariantChanged &&
+      !lookChanged &&
       !peakChanged &&
+      !peakListChanged &&
+      !selectionChanged &&
       !reticleChanged &&
       !paletteChanged &&
       !safeZonesChanged &&
@@ -1287,7 +1187,7 @@ export function mountHeroStage(
 
     if (mutedChanged) {
       if (state.video) {
-        state.video.muted = state.isMuted;
+        state.video.muted = state.isMuted || state.impactPeaks !== null;
       }
       if (state.isMuted) {
         silenceFoley();
@@ -1302,17 +1202,18 @@ export function mountHeroStage(
       hasRawFrame = false;
       hasGradedFrame = false;
       hasPlayedOnce = false;
-      foleyScheduledForPass = false;
+      scheduledFoley.clear();
 
       if (state.video) {
-        state.video.muted = state.isMuted;
+        state.video.muted = state.isMuted || state.impactPeaks !== null;
         const timing = computeTiming(state);
-        timelinePos = Math.min(timing.duration, timing.impactSec + HERO_HOLD_PREVIEW_OFFSET);
+        const impact = selectedCinemaImpact(state, timing);
         if (!state.isPlaying) {
           state.video.pause();
-          seekVideoPaused(state.video, timing.sourceImpactSec);
+          seekTimelinePosition(state.video, timing, impact ? previewCinemaImpact(impact) : 0);
+        } else {
+          renderCurrentFrame();
         }
-        renderCurrentFrame();
       } else {
         timelinePos = 0;
         renderCurrentFrame();
@@ -1328,7 +1229,7 @@ export function mountHeroStage(
         if (!hasPlayedOnce || timelinePos >= timing.duration - 0.02) {
           timelinePos = 0;
           hasPlayedOnce = true;
-          foleyScheduledForPass = false;
+          scheduledFoley.clear();
           try {
             state.video.currentTime = 0;
           } catch {
@@ -1336,15 +1237,16 @@ export function mountHeroStage(
           }
         }
         startPlaybackLoop();
+        return;
       } else {
         stopPlaybackLoop();
         state.video.pause();
         silenceFoley();
-        const { sourceTime } = sampleCinemaTiming(timing, clamp(timelinePos, 0, timing.duration));
-        expectedPausedSourceTime = sourceTime;
-        renderCurrentFrame();
+        if (!playheadChanged && !peakChanged && !peakListChanged && !selectionChanged && !lookChanged) {
+          seekTimelinePosition(state.video, timing, timelinePos);
+          return;
+        }
       }
-      return;
     }
 
     if (state.isPlaying) {
@@ -1354,33 +1256,28 @@ export function mountHeroStage(
     }
 
     // Paused state updates
-    if (peakChanged || activeVariantChanged) {
-      timelinePos = Math.min(timing.duration, timing.impactSec + HERO_HOLD_PREVIEW_OFFSET);
-      seekVideoPaused(state.video, timing.sourceImpactSec);
-      renderCurrentFrame();
+    const impact = selectedCinemaImpact(state, timing);
+    const selectedMoment = impact && (peakChanged || selectionChanged || activeVariantChanged || lookChanged
+      || (playheadChanged && Math.abs(state.playheadSec - impact.peakTimeSec) < 0.0001));
+    if (selectedMoment) {
+      seekTimelinePosition(state.video, timing, previewCinemaImpact(impact));
       return;
     }
 
-    if (activeVariantRenderChanged || paletteChanged) {
-      const inHoldWindow =
-        timelinePos >= timing.impactSec + 0.05 && timelinePos < timing.releaseSec;
-      if (!inHoldWindow) {
-        timelinePos = Math.min(timing.duration, timing.impactSec + HERO_HOLD_PREVIEW_OFFSET);
-        seekVideoPaused(state.video, timing.sourceImpactSec);
+    if (activeVariantRenderChanged || paletteChanged || lookChanged) {
+      if (impact && (timelinePos < impact.impactSec + 0.05 || timelinePos >= impact.releaseSec)) {
+        seekTimelinePosition(state.video, timing, previewCinemaImpact(impact));
+      } else {
+        renderCurrentFrame();
       }
-      renderCurrentFrame();
       return;
     }
 
-    if (playheadChanged) {
+    if (playheadChanged || peakListChanged) {
       hasPlayedOnce = true;
-      timelinePos = sourceTimeToTimelinePos(timing, state.playheadSec);
-      const targetSourceTime =
-        Math.abs(state.playheadSec - state.peakTimeSec) < 0.005
-          ? timing.sourceImpactSec
-          : state.playheadSec;
-      seekVideoPaused(state.video, targetSourceTime);
-      renderCurrentFrame();
+      const position = impact && Math.abs(state.playheadSec - impact.peakTimeSec) < 0.0001
+        ? previewCinemaImpact(impact) : sourceTimeToCinemaPosition(timing, state.playheadSec);
+      seekTimelinePosition(state.video, timing, position);
       return;
     }
 
@@ -1396,8 +1293,8 @@ export function mountHeroStage(
   if (initialState.video) {
     triggerDeviceEnter();
     const initialTiming = computeTiming(initialState);
-    timelinePos = Math.min(initialTiming.duration, initialTiming.impactSec + HERO_HOLD_PREVIEW_OFFSET);
-    seekVideoPaused(initialState.video, initialTiming.sourceImpactSec);
+    const impact = selectedCinemaImpact(initialState, initialTiming);
+    seekTimelinePosition(initialState.video, initialTiming, impact ? previewCinemaImpact(impact) : 0);
   }
   renderCurrentFrame();
 

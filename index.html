@@ -18,23 +18,11 @@
           </span>
         </div>
 
-        <nav class="header-switcher" aria-label="Cinema variants">
-          <button type="button" class="switcher-btn" data-variant="A" aria-pressed="true">
-            <span class="switcher-index">01</span>
-            <span>Anime</span>
-          </button>
-          <button type="button" class="switcher-btn" data-variant="B" aria-pressed="false">
-            <span class="switcher-index">02</span>
-            <span>Prism</span>
-          </button>
-          <button type="button" class="switcher-btn" data-variant="C" aria-pressed="false">
-            <span class="switcher-index">03</span>
-            <span>Editorial</span>
-          </button>
-        </nav>
+        <nav class="header-switcher" aria-label="Cinema looks"></nav>
 
         <div class="header-right">
           <span id="clip-meta-badge" class="clip-meta-badge" hidden></span>
+          <button type="button" class="new-clip-btn" id="project-tools-button" aria-expanded="false" aria-controls="project-tools" disabled>Project</button>
           <label class="new-clip-btn">
             <span>New Clip</span>
             <input
@@ -42,11 +30,13 @@
               type="file"
               accept="video/*,.mp4,.webm,.mov,.m4v,.ogv"
               class="visually-hidden"
+              disabled
             />
           </label>
         </div>
       </header>
 
+      <div id="project-tools" class="studio-project-tools" hidden></div>
       <main class="studio-main">
         <section id="empty-state" class="empty-dropzone-wrap" aria-label="Clip upload">
           <div id="empty-dropzone" class="empty-dropzone" tabindex="0" aria-label="Drop a video to begin">
@@ -63,7 +53,7 @@
             </span>
             <h1 class="dropzone-title">Drop a video to begin</h1>
             <p class="dropzone-formats">MP4, MOV, or WebM</p>
-            <button type="button" id="dropzone-cta" class="dropzone-cta">Choose Video</button>
+            <button type="button" id="dropzone-cta" class="dropzone-cta" disabled>Choose Video</button>
             <p id="dropzone-error" class="dropzone-error" role="alert" hidden></p>
           </div>
         </section>
@@ -135,7 +125,7 @@
               </li>
               <li class="analysis-step" data-step="rendering" data-state="pending">
                 <span class="analysis-step-dot" aria-hidden="true"></span>
-                <span class="analysis-step-label">3. Rendering 3 variants</span>
+                <span class="analysis-step-label">3. Preparing previews</span>
               </li>
             </ol>
           </div>
@@ -143,6 +133,7 @@
       </main>
     </div>
 
-    <script type="module" src="/src/main.ts"></script>
+    <main id="route-mount" class="studio-route" hidden></main>
+    <script type="module" src="/src/entry.ts"></script>
   </body>
 </html>

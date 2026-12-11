@@ -1,0 +1,130 @@
+.studio-project-tools {
+  position: absolute;
+  z-index: 20;
+  top: calc(var(--header-height) + 8px);
+  right: 1rem;
+  width: min(23rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - var(--header-height) - 1rem);
+  overflow: auto;
+  padding: 1rem;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-card);
+  box-shadow: 0 12px 32px #0007;
+}
+
+.studio-workflow-stack {
+  display: grid;
+  gap: .8rem;
+}
+
+.studio-workflow-card {
+  display: grid;
+  gap: .7rem;
+  padding: .85rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  background: var(--bg-canvas);
+}
+
+.studio-workflow-card h2,
+.studio-workflow-card p,
+.studio-workflow-note {
+  margin: 0;
+}
+
+.studio-workflow-card h2 {
+  font-size: .9rem;
+}
+
+.studio-workflow-note {
+  font-size: .8rem;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.studio-workflow-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+
+.studio-workflow-card button,
+.studio-workflow-card select,
+.studio-workflow-card a {
+  color: var(--text-primary);
+  background: var(--bg-control);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  min-height: 34px;
+  padding: .4rem .7rem;
+  font: inherit;
+  font-size: .82rem;
+}
+
+.studio-workflow-card a {
+  text-decoration: none;
+}
+
+.studio-workflow-card button,
+.studio-workflow-card select {
+  cursor: pointer;
+}
+
+.studio-workflow-card button:disabled {
+  cursor: default;
+  opacity: .5;
+}
+
+.studio-route {
+  min-height: 100dvh;
+  padding: 1rem;
+}
+
+.studio-login {
+  width: min(100%, 25rem);
+  margin: clamp(2rem, 12vh, 7rem) auto;
+  padding: clamp(1.25rem, 5vw, 2rem);
+  gap: 1rem;
+}
+
+.studio-login h1 {
+  margin: 0;
+}
+
+.studio-login form,
+.studio-login label {
+  display: grid;
+  gap: .6rem;
+}
+
+.studio-login input {
+  min-width: 0;
+  min-height: 44px;
+  padding: .6rem .75rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--bg-control);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.studio-login button {
+  min-height: 44px;
+}
+
+.studio-login a {
+  justify-self: start;
+}
+
+@media (max-width: 680px) {
+  .studio-project-tools {
+    top: 7.2rem;
+    max-height: calc(100dvh - 8.2rem);
+  }
+
+  #project-tools-button {
+    padding-inline: .55rem;
+  }
+}

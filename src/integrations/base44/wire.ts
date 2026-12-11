@@ -1,0 +1,16 @@
+export const BASE44_ROUTES = {
+  listBrandKits: 'project/listBrandKits',
+  seedBrandKits: 'project/seedBrandKits',
+  createProject: 'project/createProject',
+  getProject: 'project/getProject',
+  selectBrandKit: 'project/selectBrandKit',
+  saveCreative: 'project/saveCreative',
+  approveCreative: 'project/approveCreative',
+  uploadLocalClip: 'project/uploadLocalClip',
+  uploadVariantExport: 'project/uploadVariantExport',
+  getAssetSource: 'project/getAssetSource',
+  createPairing: 'capture/createPairing',
+  pollPairing: 'capture/pollPairing',
+  cancelPairing: 'capture/cancelPairing',
+  uploadCapture: 'capture/uploadCapture',
+} as const;

@@ -1,4 +1,5 @@
-import type { MotionEnergySample, MotionType, PeakCandidate, PeakDetectionResult } from './types';
+import type { MotionEnergySample, MotionImpactSample, MotionType, PeakCandidate, PeakDetectionResult } from './types';
+import { selectImpactPeaks } from './impactPeaks';
 
 const SAMPLE_WIDTH = 160;
 const SAMPLE_HEIGHT = 284;
@@ -16,9 +17,12 @@ const TIME_EPSILON = 0.0001;
 const FRAME_EVENTS = ['loadeddata', 'canplay'] as const;
 
 export class NoImpactDetectedError extends Error {
-  constructor(readonly timeline: MotionEnergySample[]) {
+  readonly timeline: MotionEnergySample[];
+
+  constructor(timeline: MotionEnergySample[]) {
     super('No impact detected.');
     this.name = 'NoImpactDetectedError';
+    this.timeline = timeline;
   }
 }
 
@@ -108,7 +112,7 @@ function seekFrame(video: HTMLVideoElement, timeSec: number, deadline: number, s
   }, true, signal);
 }
 
-async function loadVideo(url: string, anonymous: boolean): Promise<HTMLVideoElement> {
+async function loadVideo(url: string, anonymous: boolean, signal?: AbortSignal): Promise<HTMLVideoElement> {
   const video = document.createElement('video');
   video.muted = true;
   video.playsInline = true;
@@ -118,7 +122,7 @@ async function loadVideo(url: string, anonymous: boolean): Promise<HTMLVideoElem
   try {
     const loaded = await waitForFrame(video, performance.now() + 10_000, () => {
       video.src = url;
-    });
+    }, false, signal);
     if (!loaded) throw new Error('Timed out waiting for the first video frame.');
     return video;
   } catch (error) {
@@ -128,10 +132,10 @@ async function loadVideo(url: string, anonymous: boolean): Promise<HTMLVideoElem
   }
 }
 
-async function loadBlobVideo(blob: Blob): Promise<HTMLVideoElement> {
+async function loadBlobVideo(blob: Blob, signal?: AbortSignal): Promise<HTMLVideoElement> {
   const url = URL.createObjectURL(blob);
   try {
-    const video = await loadVideo(url, false);
+    const video = await loadVideo(url, false, signal);
     // Keep the URL available for seeking and for any export started from this video.
     const release = () => {
       if (video.src === url) return;
@@ -146,14 +150,14 @@ async function loadBlobVideo(blob: Blob): Promise<HTMLVideoElement> {
   }
 }
 
-export async function loadSafeVideo(source: string | File): Promise<HTMLVideoElement> {
-  if (typeof source !== 'string') return loadBlobVideo(source);
+export async function loadSafeVideo(source: string | Blob, signal?: AbortSignal): Promise<HTMLVideoElement> {
+  if (typeof source !== 'string') return loadBlobVideo(source, signal);
 
   let video: HTMLVideoElement | undefined;
   try {
-    video = await loadVideo(source, true);
+    video = await loadVideo(source, true, signal);
     const probeTime = video.duration <= 0.1 ? video.duration / 2 : 0.1;
-    if (!(await seekFrame(video, probeTime, performance.now() + 1500))) {
+    if (!(await seekFrame(video, probeTime, performance.now() + 1500, signal))) {
       throw new Error('Timed out while checking canvas access.');
     }
 
@@ -167,11 +171,13 @@ export async function loadSafeVideo(source: string | File): Promise<HTMLVideoEle
       video.load();
     }
 
+    signal?.throwIfAborted();
     try {
-      const response = await fetch(source);
+      const response = await fetch(source, { signal });
       if (!response.ok) throw new Error(`Video request failed with HTTP ${response.status}.`);
-      return await loadBlobVideo(await response.blob());
+      return await loadBlobVideo(await response.blob(), signal);
     } catch (fetchError) {
+      signal?.throwIfAborted();
       throw new Error('The video could not be loaded for canvas access.', {
         cause: { directError, fetchError },
       });
@@ -428,6 +434,7 @@ async function samplePlayback(
 export async function detectPeakAndCentroid(
   video: HTMLVideoElement,
   signal?: AbortSignal,
+  multiPeak = false,
 ): Promise<PeakDetectionResult> {
   signal?.throwIfAborted();
   const duration = video.duration;
@@ -450,6 +457,7 @@ export async function detectPeakAndCentroid(
   let previousLuma = new Float32Array(SAMPLE_WIDTH * SAMPLE_HEIGHT);
   let currentLuma = new Float32Array(previousLuma.length);
   const timeline: MotionEnergySample[] = [];
+  const candidates: MotionImpactSample[] = [];
   const pastEnergy: number[] = [];
   const midpoint = (startTrim + endTrim) / 2;
   type ScenePeak = Omit<PeakCandidate, 'previewDataUrl'> & {
@@ -497,19 +505,17 @@ export async function detectPeakAndCentroid(
 
       const betterTie = best && impactScore === best.score && (frameEnergy > best.energy ||
         (frameEnergy === best.energy && Math.abs(timeSec - midpoint) < Math.abs(best.peakTimeSec - midpoint)));
-      if (warmedUp && (!best || impactScore > best.score || betterTie)) {
+      const newBest = warmedUp && (!best || impactScore > best.score || betterTie);
+      if (newBest || (multiPeak && warmedUp)) {
         const excess = blocks.map((energy) => Math.max(0, energy - medianEnergy));
         const centroid = energyCentroid(excess);
-        best = {
-          peakTimeSec: timeSec,
-          score: impactScore,
-          energy: frameEnergy,
-          ...centroid,
-          motionType: identifyMotion(centroid.impactY, excess, polarity),
-          dominantColorName: identifyColor(data),
-        };
-        // Save the frame as it is decoded so thumbnails also work after a slow-seek fallback.
-        preview.context.drawImage(video, 0, 0, previewWidth, previewHeight);
+        const candidate = { peakTimeSec: timeSec, score: impactScore, ...centroid };
+        if (multiPeak) candidates.push({ ...candidate, motionEnergy: frameEnergy });
+        if (newBest) {
+          best = { ...candidate, energy: frameEnergy,
+            motionType: identifyMotion(centroid.impactY, excess, polarity), dominantColorName: identifyColor(data) };
+          preview.context.drawImage(video, 0, 0, previewWidth, previewHeight);
+        }
       }
 
       pastEnergy.push(frameEnergy);
@@ -549,6 +555,7 @@ export async function detectPeakAndCentroid(
     if (hasWarmupWindow && (seekingMs >= SEEK_BUDGET_MS || !best)) {
       // Recompute from the beginning so each score uses the same sampling pass.
       timeline.length = 0;
+      candidates.length = 0;
       pastEnergy.length = 0;
       best = undefined;
       await samplePlayback(video, startTrim, endTrim, sampleFrame, signal);
@@ -571,8 +578,9 @@ export async function detectPeakAndCentroid(
     if (Math.abs(video.currentTime - peakTimeSec) > TIME_EPSILON) {
       await seekFrame(video, peakTimeSec, performance.now() + SEEK_TIMEOUT_MS, signal);
     }
+    const primary = { peakTimeSec, impactX, impactY, score, previewDataUrl };
     return { peakTimeSec, impactX, impactY, previewDataUrl, motionType, dominantColorName,
-      peaks: [{ peakTimeSec, impactX, impactY, score, previewDataUrl }], timeline };
+      peaks: multiPeak ? selectImpactPeaks(primary, candidates) : [primary], timeline };
   } finally {
     video.pause();
     video.loop = loop;

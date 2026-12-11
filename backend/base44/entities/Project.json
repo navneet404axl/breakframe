@@ -1,0 +1,37 @@
+{
+  "name": "Project",
+  "type": "object",
+  "properties": {
+    "owner_id": { "type": "string" },
+    "title": { "type": "string" },
+    "project_revision": { "type": "integer", "minimum": 0 },
+    "clip_revision": { "type": "integer", "minimum": 0 },
+    "kit_id": { "type": "string" },
+    "kit_revision": { "type": "integer", "minimum": 0 },
+    "creative_revision": { "type": "integer", "minimum": 0 },
+    "creation_request_id": { "type": "string" },
+    "last_mutation": { "type": "object" },
+    "status": { "type": "string", "enum": ["awaiting_clip", "clip_ready", "creative_ready"] },
+    "clip": { "type": "object" },
+    "creative": { "type": "object" },
+    "approval": { "type": "object" },
+    "oasis_synced_fingerprint": { "type": "string" },
+    "capture_pairing_id": { "type": "string" },
+    "capture_token_hash": { "type": "string" },
+    "capture_status": { "type": "string" },
+    "capture_pairing": { "type": "object" },
+    "vote_session_id": { "type": "string" },
+    "vote_status": { "type": "string", "enum": ["open", "closed"] },
+    "vote_session": { "type": "object" }
+  },
+  "required": [
+    "owner_id", "title", "project_revision", "clip_revision",
+    "kit_id", "kit_revision", "creative_revision", "status"
+  ],
+  "rls": {
+    "create": false,
+    "read": false,
+    "update": false,
+    "delete": false
+  }
+}

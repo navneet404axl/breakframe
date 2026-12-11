@@ -1,12 +1,15 @@
+import { LOOK_PRESETS, type LookPreset } from '../backend/base44/shared/contracts/project.ts';
 import { mountFilmstripTimeline } from './ui/filmstripTimeline';
 import { mountHeroStage } from './ui/heroStage';
 import { mountInspectorRail } from './ui/inspectorRail';
 import {
   buildVariantRenderConfig,
+  buildActiveRenderConfig,
   createDefaultVariants,
   createStudioStore,
-  MOTION_HOOKS,
+  getActiveVariant,
   PALETTES,
+  STYLE_LABELS,
   type AnalysisStep,
   type StudioState,
   type StudioVariant,
@@ -19,9 +22,14 @@ import {
   exportVariantBatchWebm,
   exportVariantWebm,
   loadSafeVideo,
-  renderCinemaFrame,
+  motionScoreAt,
+  previewCinemaImpact,
+  renderCinemaTimelineFrame,
   type VariantRenderConfig,
 } from './utils/breakframeEngine';
+import { buildLocalCreative } from './features/director/creative';
+import { renderInputsChanged, reviewStoredCreative, studioCreativeFields } from './ui/studioCreative';
+import { mountStudioWorkflow, type StudioSource } from './ui/studioWorkflow';
 
 const THUMB_WIDTH = 720;
 const THUMB_HEIGHT = 1280;
@@ -58,16 +66,16 @@ function formatError(error: unknown): string {
   return error instanceof Error && error.message ? error.message : 'Unable to process clip.';
 }
 
-function buildDownloadName(fileName: string, variantId: VariantId): string {
+function buildDownloadName(fileName: string, cutName: string): string {
   const stem = fileName.replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|]/g, '_') || 'clip';
-  return `${stem}-breakframe-${variantId}.webm`;
+  return `${stem}-breakframe-${cutName}.webm`;
 }
 
-function triggerWebmDownload(fileName: string, variantId: VariantId, blob: Blob): void {
+function triggerWebmDownload(fileName: string, cutName: string, blob: Blob): void {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = buildDownloadName(fileName, variantId);
+  link.download = buildDownloadName(fileName, cutName);
   document.body.append(link);
   link.click();
   link.remove();
@@ -78,7 +86,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   if (target.isContentEditable) return true;
   const tag = target.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON' || tag === 'A';
 }
 
 const emptyStateEl = requireElement<HTMLElement>('#empty-state');
@@ -100,7 +108,16 @@ const fileInput = requireElement<HTMLInputElement>('#video-file');
 const statusPillEl = requireElement<HTMLElement>('#header-status-pill');
 const statusTextEl = requireElement<HTMLElement>('#header-status-text');
 const clipMetaBadgeEl = requireElement<HTMLElement>('#clip-meta-badge');
-const switcherButtons = [...document.querySelectorAll<HTMLButtonElement>('.header-switcher .switcher-btn')];
+const switcher = requireElement<HTMLElement>('.header-switcher');
+const switcherButtons = LOOK_PRESETS.map((style) => {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'switcher-btn';
+  button.textContent = STYLE_LABELS[style];
+  button.addEventListener('click', () => selectLook(style));
+  switcher.append(button);
+  return { button, style };
+});
 
 const store = createStudioStore();
 
@@ -117,17 +134,8 @@ let renderedConfigKeys: Partial<Record<VariantId, string>> = {};
 let analysisController: AbortController | undefined;
 let exportController: AbortController | undefined;
 let debounceTimer: number | undefined;
-let detectTrickleTimer: number | undefined;
-let isInitialExtraction = false;
-const manualExportInFlight = new Set<VariantId>();
+const manualExportInFlight = new Map<VariantId | 'look', AbortController>();
 let dragDepth = 0;
-
-function stopDetectTrickle(): void {
-  if (detectTrickleTimer !== undefined) {
-    window.clearInterval(detectTrickleTimer);
-    detectTrickleTimer = undefined;
-  }
-}
 
 function cancelBackgroundWork(): void {
   if (debounceTimer !== undefined) {
@@ -138,14 +146,43 @@ function cancelBackgroundWork(): void {
   exportController = undefined;
 }
 
-function selectVariant(id: VariantId): void {
-  const prevId = store.getState().activeVariantId;
-  if (prevId !== id) {
-    store.setState({ activeVariantId: id });
+function cancelManualExports(): void {
+  for (const job of manualExportInFlight.values()) job.abort();
+  manualExportInFlight.clear();
+  const { lookPreview } = store.getState();
+  if (lookPreview && (lookPreview.progress !== undefined || lookPreview.error)) {
+    store.setState({ lookPreview: { stylePreset: lookPreview.stylePreset } });
   }
+}
+
+function cancelClip(): void {
+  analysisController?.abort();
+  analysisController = undefined;
+  cancelBackgroundWork();
+  cancelManualExports();
+}
+
+function selectVariant(id: VariantId): void {
+  const restartExports = cancelLookExport();
+  store.setState({ activeVariantId: id, lookPreview: null });
+  if (restartExports) void regenerateDirtyVariants();
   if (store.getState().video && !store.getState().isAnalyzing) {
     heroStage.replayImpact();
   }
+}
+
+function cancelLookExport(): boolean {
+  const job = manualExportInFlight.get('look');
+  job?.abort();
+  return manualExportInFlight.delete('look');
+}
+
+function selectLook(stylePreset: LookPreset): void {
+  const state = store.getState();
+  if (!state.video || state.isAnalyzing || state.lookPreview?.stylePreset === stylePreset) return;
+  const restartExports = cancelLookExport();
+  store.setState({ lookPreview: { stylePreset }, isPlaying: false });
+  if (restartExports) void regenerateDirtyVariants();
 }
 
 const heroStage = mountHeroStage(heroStageMount, store);
@@ -154,17 +191,15 @@ const inspector = mountInspectorRail(inspectorMount, store, {
   onSelectVariant(id) {
     selectVariant(id);
   },
-  onHeadlineChange(id, sfxText) {
-    store.updateVariant(id, { sfxText });
+  onHeadlineChange(id, draft) {
+    workflow.setHeadline(id, draft);
     const state = store.getState();
     if (state.video && !state.isPlaying) {
       heroStage.renderCurrentFrame();
     }
   },
   onPaletteChange(paletteId) {
-    if (!PALETTES.some((palette) => palette.id === paletteId)) return;
-    if (store.getState().activePaletteId === paletteId) return;
-    store.setState({ activePaletteId: paletteId });
+    workflow.setPalette(paletteId);
     const state = store.getState();
     if (state.video && !state.isPlaying) {
       heroStage.renderCurrentFrame();
@@ -179,7 +214,18 @@ const inspector = mountInspectorRail(inspectorMount, store, {
     }
   },
   onExportVariant(id) {
-    void handleExportVariant(id);
+    void handleExport(id);
+  },
+  onExportLook() {
+    void handleExport('look');
+  },
+  onApplyLook() {
+    const state = store.getState();
+    const stylePreset = state.lookPreview?.stylePreset;
+    if (stylePreset && stylePreset !== getActiveVariant(state).stylePreset) {
+      store.updateVariant(state.activeVariantId, { stylePreset, label: STYLE_LABELS[stylePreset] });
+      store.setState({ lookPreview: null });
+    }
   },
 });
 
@@ -188,41 +234,47 @@ async function renderVariantThumbnails(
   variants: readonly StudioVariant[],
   signal: AbortSignal,
   onVariantRendered?: (completedIndex: number, total: number) => void,
-): Promise<boolean> {
-  let didSeek = false;
-  for (let i = 0; i < variants.length; i += 1) {
-    const variant = variants[i];
-    signal.throwIfAborted();
-    const state = store.getState();
-    if (state.video !== video) return didSeek;
-
-    const config = buildVariantRenderConfig(state, variant, false);
-    const { sourceImpactSec } = createCinemaTiming(video.duration, config);
-    const cached = impactFrameCache.get(variant.id);
-    let impactCanvas: HTMLCanvasElement;
-
-    if (cached && cached.timeSec === sourceImpactSec) {
-      impactCanvas = cached.canvas;
-    } else {
-      impactCanvas = await captureCinemaImpact(video, config, signal);
+): Promise<void> {
+  let decoder: HTMLVideoElement | null = null;
+  try {
+    for (const [i, variant] of variants.entries()) {
       signal.throwIfAborted();
-      impactFrameCache.set(variant.id, { timeSec: sourceImpactSec, canvas: impactCanvas });
-      didSeek = true;
-    }
+      const state = store.getState();
+      if (state.video !== video) return;
 
-    renderCinemaFrame(offscreenCtx!, video, config, 0.33, impactCanvas);
-    const thumbnailDataUrl = offscreenCanvas.toDataURL('image/jpeg', 0.9);
-    store.updateVariant(variant.id, { thumbnailDataUrl });
-    onVariantRendered?.(i, variants.length);
+      const config = buildVariantRenderConfig(state, variant, false);
+      const timing = createCinemaTiming(video.duration, config);
+      const { primary, sourceImpactSec } = timing;
+      const cached = impactFrameCache.get(variant.id);
+      let stills: Map<number, HTMLCanvasElement> | undefined;
+      if (primary && cached?.timeSec === sourceImpactSec) {
+        stills = new Map([[sourceImpactSec, cached.canvas]]);
+      } else {
+        decoder ??= await loadSafeVideo(video.currentSrc || video.src, signal);
+        signal.throwIfAborted();
+        if (primary) {
+          const canvas = await captureCinemaImpact(decoder, config, signal);
+          signal.throwIfAborted();
+          impactFrameCache.set(variant.id, { timeSec: sourceImpactSec, canvas });
+          stills = new Map([[sourceImpactSec, canvas]]);
+        }
+      }
+
+      renderCinemaTimelineFrame(offscreenCtx!, decoder ?? video, config, timing, primary ? previewCinemaImpact(primary) : 0, stills);
+      store.updateVariant(variant.id, { thumbnailDataUrl: offscreenCanvas.toDataURL('image/jpeg', 0.9) });
+      onVariantRendered?.(i, variants.length);
+    }
+  } finally {
+    releaseVideo(decoder);
   }
-  return didSeek;
 }
 
 async function runBackgroundExports(
   video: HTMLVideoElement,
-  variantsToExport: readonly StudioVariant[],
+  variants: readonly StudioVariant[],
   signal: AbortSignal,
 ): Promise<void> {
+  const variantsToExport = variants.filter((variant) => variant.copy.finalSfx?.trim());
   if (variantsToExport.length === 0) {
     if (store.getState().video === video) {
       store.setState({ status: 'ready', statusMessage: 'Ready' });
@@ -290,11 +342,10 @@ async function runBackgroundExports(
   }
 }
 
-function getDirtyVariants(state: StudioState): StudioVariant[] {
-  return state.variants.filter((variant) => {
-    const key = getVariantConfigKey(buildVariantRenderConfig(state, variant, false));
-    return renderedConfigKeys[variant.id] !== key || !variant.thumbnailDataUrl || !variant.exportBlob;
-  });
+function needsExport(state: StudioState, variant: StudioVariant): boolean {
+  if (!variant.copy.finalSfx?.trim()) return false;
+  const key = getVariantConfigKey(buildVariantRenderConfig(state, variant, false));
+  return renderedConfigKeys[variant.id] !== key || !variant.exportBlob;
 }
 
 async function regenerateDirtyVariants(): Promise<void> {
@@ -302,7 +353,7 @@ async function regenerateDirtyVariants(): Promise<void> {
   const video = state.video;
   if (!video) return;
 
-  const dirty = getDirtyVariants(state);
+  const dirty = state.variants.filter((variant) => !variant.thumbnailDataUrl || needsExport(state, variant));
   if (dirty.length === 0) {
     store.setState({ status: 'ready', statusMessage: 'Ready' });
     return;
@@ -314,15 +365,16 @@ async function regenerateDirtyVariants(): Promise<void> {
 
   try {
     store.setState({ status: 'rendering', statusMessage: 'Rendering' });
-    const didSeek = await renderVariantThumbnails(video, dirty, job.signal);
+    await renderVariantThumbnails(video, dirty, job.signal);
     job.signal.throwIfAborted();
     if (store.getState().video !== video) return;
 
-    if (didSeek && !store.getState().isPlaying) {
-      heroStage.renderCurrentFrame();
+    const latest = store.getState();
+    const pendingExports = latest.variants.filter((variant) =>
+      !manualExportInFlight.has(variant.id) && needsExport(latest, variant));
+    if (pendingExports.length || !manualExportInFlight.size) {
+      await runBackgroundExports(video, pendingExports, job.signal);
     }
-
-    await runBackgroundExports(video, dirty, job.signal);
   } catch (error) {
     if (job.signal.aborted || store.getState().video !== video) return;
     store.setState({
@@ -342,11 +394,14 @@ function scheduleRegeneration(): void {
   if (!state.video) return;
 
   cancelBackgroundWork();
+  cancelManualExports();
 
   for (const variant of state.variants) {
     const key = getVariantConfigKey(buildVariantRenderConfig(state, variant, false));
-    if (renderedConfigKeys[variant.id] !== key && (variant.exportBlob || variant.isExporting || variant.exportProgress)) {
+    if (renderedConfigKeys[variant.id] !== key
+      && (variant.thumbnailDataUrl || variant.exportBlob || variant.isExporting || variant.exportProgress)) {
       store.updateVariant(variant.id, {
+        thumbnailDataUrl: undefined,
         exportBlob: undefined,
         exportProgress: 0,
         isExporting: false,
@@ -361,100 +416,88 @@ function scheduleRegeneration(): void {
   }, REGEN_DEBOUNCE_MS);
 }
 
-async function handleExportVariant(id: VariantId): Promise<void> {
+async function handleExport(target: VariantId | 'look'): Promise<void> {
   const state = store.getState();
   const video = state.video;
   if (!video) return;
 
-  const variant = state.variants.find((item) => item.id === id);
-  if (!variant) return;
+  const look = target === 'look' ? state.lookPreview : null;
+  if (target === 'look' && !look) return;
+  const variant = target === 'look' ? getActiveVariant(state) : state.variants.find((item) => item.id === target);
+  if (!variant?.copy.finalSfx?.trim()) return;
 
-  const config = buildVariantRenderConfig(state, variant, false);
+  const { id } = variant;
+  const config = look ? buildActiveRenderConfig(state, false) : buildVariantRenderConfig(state, variant, false);
   const configKey = getVariantConfigKey(config);
+  const cutName = look ? STYLE_LABELS[look.stylePreset].toLowerCase().replace(/ /g, '-') : id;
 
   if (variant.exportBlob && renderedConfigKeys[id] === configKey) {
-    triggerWebmDownload(state.fileName, id, variant.exportBlob);
+    triggerWebmDownload(state.fileName, cutName, variant.exportBlob);
     return;
   }
 
-  if (manualExportInFlight.has(id)) return;
-  manualExportInFlight.add(id);
+  if (manualExportInFlight.has(target)) return;
   cancelBackgroundWork();
+  const job = new AbortController();
+  manualExportInFlight.set(target, job);
 
-  store.updateVariant(id, {
-    isExporting: true,
-    exportProgress: 0,
-    exportError: undefined,
-  });
+  function reportProgress(progress?: number, error?: string) {
+    if (look) store.setState({ lookPreview: { stylePreset: look.stylePreset, progress, error } });
+    else store.updateVariant(id, { isExporting: progress !== undefined, exportProgress: progress, exportError: error });
+  }
+
+  reportProgress(0);
   store.setState({ status: 'rendering', statusMessage: 'Rendering' });
 
   try {
     const blob = await exportVariantWebm(video, config, (pct) => {
-      if (store.getState().video !== video) return;
-      store.updateVariant(id, { isExporting: true, exportProgress: pct });
-    });
+      if (job.signal.aborted || store.getState().video !== video) return;
+      reportProgress(pct);
+    }, job.signal);
 
     const latestState = store.getState();
-    if (latestState.video !== video) return;
+    if (job.signal.aborted || latestState.video !== video) return;
 
     const latestVariant = latestState.variants.find((item) => item.id === id);
-    const latestKey = latestVariant
-      ? getVariantConfigKey(buildVariantRenderConfig(latestState, latestVariant, false))
-      : '';
+    const latestConfig = look ? buildActiveRenderConfig(latestState, false)
+      : latestVariant && buildVariantRenderConfig(latestState, latestVariant, false);
 
-    if (latestKey !== configKey) {
+    if (!latestConfig || getVariantConfigKey(latestConfig) !== configKey) {
       scheduleRegeneration();
       return;
     }
 
-    renderedConfigKeys[id] = configKey;
-    store.updateVariant(id, {
-      isExporting: false,
-      exportProgress: 100,
-      exportBlob: blob,
-      exportError: undefined,
-    });
-    triggerWebmDownload(latestState.fileName, id, blob);
-
-    const remaining = getDirtyVariants(store.getState());
-    if (remaining.length > 0) {
-      const bgJob = new AbortController();
-      exportController = bgJob;
-      void runBackgroundExports(video, remaining, bgJob.signal);
-    } else {
-      store.setState({ status: 'ready', statusMessage: 'Ready' });
+    if (look) reportProgress();
+    else {
+      renderedConfigKeys[id] = configKey;
+      store.updateVariant(id, { isExporting: false, exportProgress: 100, exportBlob: blob, exportError: undefined });
     }
+    triggerWebmDownload(latestState.fileName, cutName, blob);
   } catch (error) {
-    if (store.getState().video !== video) return;
+    if (job.signal.aborted || store.getState().video !== video) return;
     const message = formatError(error);
-    store.updateVariant(id, {
-      isExporting: false,
-      exportError: message,
-    });
+    reportProgress(undefined, message);
     store.setState({
       status: 'error',
       statusMessage: 'Export error',
       errorMessage: message,
     });
+    if (!look) return;
   } finally {
-    manualExportInFlight.delete(id);
+    if (manualExportInFlight.get(target) === job) manualExportInFlight.delete(target);
   }
+  void regenerateDirtyVariants();
 }
 
-async function openClip(file: File): Promise<void> {
-  analysisController?.abort();
-  analysisController = undefined;
-  stopDetectTrickle();
-  cancelBackgroundWork();
+async function openClip(source: StudioSource) {
+  cancelClip();
   impactFrameCache.clear();
   renderedConfigKeys = {};
-  manualExportInFlight.clear();
-  isInitialExtraction = true;
 
   const previousVideo = store.getState().video;
   store.setState({
     video: null,
-    fileName: file.name,
+    fileName: source.name,
     resolution: null,
     duration: 0,
     motionType: null,
@@ -463,7 +506,12 @@ async function openClip(file: File): Promise<void> {
     peakTimeSec: 0,
     impactX: 0.5,
     impactY: 0.5,
+    impactPeaks: null,
+    detectedPeaks: null,
+    selectedPeakIndex: 0,
     variants: createDefaultVariants(),
+    lookPreview: null,
+    director: null,
     isPlaying: false,
     isComparingRaw: false,
     motionCurve: [],
@@ -481,9 +529,14 @@ async function openClip(file: File): Promise<void> {
   const job = new AbortController();
   analysisController = job;
   let loadedVideo: HTMLVideoElement | undefined;
+  let detectTrickleTimer: number | undefined;
+  function stopDetectTrickle() {
+    if (detectTrickleTimer !== undefined) window.clearInterval(detectTrickleTimer);
+    detectTrickleTimer = undefined;
+  }
 
   try {
-    loadedVideo = await loadSafeVideo(file);
+    loadedVideo = source.media instanceof HTMLVideoElement ? source.media : await loadSafeVideo(source.media, job.signal);
     if (job.signal.aborted) {
       releaseVideo(loadedVideo);
       return;
@@ -514,45 +567,57 @@ async function openClip(file: File): Promise<void> {
       }
     }, 240);
 
-    const analysis = await detectPeakAndCentroid(loadedVideo, job.signal);
+    const analysis = await detectPeakAndCentroid(loadedVideo, job.signal, true);
     stopDetectTrickle();
     job.signal.throwIfAborted();
 
-    const hooks = MOTION_HOOKS[analysis.motionType];
-    const defaults = createDefaultVariants();
-    const initialVariants: [StudioVariant, StudioVariant, StudioVariant] = [
-      { ...defaults[0], sfxText: hooks[0] },
-      { ...defaults[1], sfxText: hooks[1] },
-      { ...defaults[2], sfxText: hooks[2] },
-    ];
-
     const video = loadedVideo;
-    loadedVideo = undefined;
+    const previous = store.getState();
+    const snapshot = source.restored
+      ? reviewStoredCreative(source.restored, source.kit, source.look)
+      : buildLocalCreative({
+        analysis,
+        look: source.look,
+        showSafeZones: previous.showSafeZones,
+        showWatermark: previous.showWatermark,
+      }, source.kit).creative;
+    const creative = studioCreativeFields(snapshot);
+    const detectedPeaks = analysis.peaks.map(({ peakTimeSec, impactX, impactY, score }) => ({
+      peakTimeSec, impactX, impactY, motionScore: score,
+    }));
+    const impactPeaks = source.restored ? creative.impactPeaks?.map((peak) => peak.motionScore === undefined
+      ? { ...peak, motionScore: motionScoreAt(analysis.timeline, peak.peakTimeSec) } : peak) ?? null : detectedPeaks;
+    const peakTimeSec = Math.min(creative.peakTimeSec, Math.max(0, video.duration - 0.001));
+    const kitColors = source.kit.primaryHex === source.look.primaryHex && source.kit.accentHex === source.look.accentHex;
+    const palette = PALETTES.find((item) => item.primaryHex === source.look.primaryHex && item.accentHex === source.look.accentHex);
 
     store.setState({
+      ...creative,
       video,
-      fileName: file.name,
+      fileName: source.name,
       resolution: { width: video.videoWidth, height: video.videoHeight },
       duration: video.duration,
       motionType: analysis.motionType,
       dominantColorName: analysis.dominantColorName,
       detectedPeakTimeSec: analysis.peakTimeSec,
-      peakTimeSec: analysis.peakTimeSec,
-      impactX: analysis.impactX,
-      impactY: analysis.impactY,
-      variants: initialVariants,
+      peakTimeSec,
+      impactPeaks,
+      detectedPeaks,
+      logoUrl: source.logoUrl,
+      activePaletteId: kitColors ? 'kit' : palette?.id ?? '',
       motionCurve: analysis.timeline,
-      playheadSec: analysis.peakTimeSec,
+      playheadSec: peakTimeSec,
       isPlaying: false,
       isComparingRaw: false,
       isAnalyzing: true,
       analysisStep: 'rendering',
       analysisProgress: 65,
-      analysisLabel: 'Rendering 3 variants',
+      analysisLabel: 'Preparing previews',
       status: 'rendering',
       statusMessage: 'Rendering',
       errorMessage: null,
     });
+    loadedVideo = undefined;
 
     await timeline.extractThumbnails(video, job.signal);
     job.signal.throwIfAborted();
@@ -581,7 +646,6 @@ async function openClip(file: File): Promise<void> {
     job.signal.throwIfAborted();
     if (store.getState().video !== video) return;
 
-    isInitialExtraction = false;
     if (analysisController === job) {
       analysisController = undefined;
     }
@@ -597,13 +661,14 @@ async function openClip(file: File): Promise<void> {
 
     heroStage.replayImpact();
     void runBackgroundExports(video, store.getState().variants, bgJob.signal);
+    return analysis;
   } catch (error) {
     stopDetectTrickle();
     if (loadedVideo) {
       releaseVideo(loadedVideo);
     }
-    isInitialExtraction = false;
     if (job.signal.aborted) return;
+    releaseVideo(store.getState().video);
     store.setState({
       video: null,
       isAnalyzing: false,
@@ -662,8 +727,10 @@ function syncShell(state: StudioState): void {
     dropzoneErrorEl.textContent = '';
   }
 
-  for (const btn of switcherButtons) {
-    btn.setAttribute('aria-pressed', String(btn.dataset.variant === state.activeVariantId));
+  const currentStyle = state.lookPreview?.stylePreset ?? getActiveVariant(state).stylePreset;
+  for (const { button, style } of switcherButtons) {
+    button.setAttribute('aria-pressed', String(style === currentStyle));
+    button.disabled = !hasClip || state.isAnalyzing;
   }
 
   if (hasClip && state.resolution) {
@@ -675,14 +742,11 @@ function syncShell(state: StudioState): void {
   }
 }
 
-function hasVariantConfigChanged(state: StudioState, prevState: StudioState): boolean {
-  if (state.peakTimeSec !== prevState.peakTimeSec) return true;
-  if (state.impactX !== prevState.impactX) return true;
-  if (state.impactY !== prevState.impactY) return true;
-  if (state.activePaletteId !== prevState.activePaletteId) return true;
-  if (state.showWatermark !== prevState.showWatermark) return true;
-  return state.variants.some((variant, index) => variant.sfxText !== prevState.variants[index].sfxText);
-}
+const workflow = mountStudioWorkflow({
+  store, openClip, cancelClip, inspector: inspector.extras,
+  projectTools: requireElement('#project-tools'),
+  projectButton: requireElement('#project-tools-button'),
+});
 
 syncShell(store.getState());
 store.subscribe((state, prevState) => {
@@ -691,27 +755,18 @@ store.subscribe((state, prevState) => {
   if (
     state.video &&
     prevState.video === state.video &&
-    !isInitialExtraction &&
-    hasVariantConfigChanged(state, prevState)
+    !state.isAnalyzing &&
+    renderInputsChanged(state, prevState)
   ) {
     scheduleRegeneration();
   }
 });
 
-for (const btn of switcherButtons) {
-  btn.addEventListener('click', () => {
-    const id = btn.dataset.variant as VariantId | undefined;
-    if (id === 'A' || id === 'B' || id === 'C') {
-      selectVariant(id);
-    }
-  });
-}
-
 fileInput.addEventListener('change', () => {
   const file = fileInput.files?.[0];
   fileInput.value = '';
   if (file) {
-    void openClip(file);
+    void workflow.importFile(file);
   }
 });
 
@@ -767,7 +822,7 @@ window.addEventListener('drop', (event) => {
   setDragging(false);
   const file = event.dataTransfer.files[0];
   if (file) {
-    void openClip(file);
+    void workflow.importFile(file);
   }
 });
 
@@ -835,11 +890,13 @@ window.addEventListener('blur', () => {
 
 window.addEventListener('pagehide', (event) => {
   if (event.persisted) return;
-  stopDetectTrickle();
-  analysisController?.abort();
-  cancelBackgroundWork();
+  cancelClip();
   heroStage.destroy();
   timeline.destroy();
   inspector.destroy();
   releaseVideo(store.getState().video);
 });
+
+fileInput.disabled = false;
+dropzoneCtaEl.disabled = false;
+requireElement<HTMLButtonElement>('#project-tools-button').disabled = false;

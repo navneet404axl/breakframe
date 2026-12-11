@@ -1,0 +1,21 @@
+{
+  "name": "BrandKit",
+  "type": "object",
+  "properties": {
+    "owner_id": { "type": "string" },
+    "kit_revision": { "type": "integer", "minimum": 0 },
+    "seed_key": { "type": "string", "enum": ["sportsbook", "energy_drink"] },
+    "category": { "type": "string" },
+    "tone": { "type": "string" },
+    "look": { "type": "object" },
+    "banned_words": { "type": "array", "items": { "type": "string" } },
+    "fallback_sfx": { "type": "array", "items": { "type": "string" } }
+  },
+  "required": ["owner_id", "kit_revision", "category", "tone", "look", "banned_words", "fallback_sfx"],
+  "rls": {
+    "create": false,
+    "read": false,
+    "update": false,
+    "delete": false
+  }
+}
