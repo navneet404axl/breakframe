@@ -19,15 +19,18 @@ await build({
 });
 
 const sdk = JSON.parse(await readFile(join(root, 'node_modules/@base44/sdk/package.json'), 'utf8'));
-const { hostedEndpoints } = await import(pathToFileURL(join(shared, 'studio.js')).href);
+const { hostedEndpoints, OASIS_REVIEW_FUNCTION } = await import(pathToFileURL(join(shared, 'studio.js')).href);
 for (const endpoint of hostedEndpoints) {
   const directory = join(base44, 'functions', endpoint);
   await mkdir(directory, { recursive: true });
+  const oasis = endpoint === OASIS_REVIEW_FUNCTION;
+  const settings = oasis ? ", { apiKey: secrets.get('OASIS_API_KEY'), target: secrets.get('OASIS_REVIEW_TARGET') }" : '';
   const source = [
     `import { createClientFromRequest } from 'npm:@base44/sdk@${sdk.version}';`,
+    ...(oasis ? ["import { secrets } from 'base44:runtime';"] : []),
     `import { handleHostedRequest } from '${relative(directory, join(shared, 'studio.js'))}';`,
     '',
-    `export default (request: Request) => handleHostedRequest('${endpoint}', request, createClientFromRequest);`,
+    `export default (request: Request) => handleHostedRequest('${endpoint}', request, createClientFromRequest${settings});`,
     '',
   ].join('\n');
   await writeFile(join(directory, 'entry.ts'), source);

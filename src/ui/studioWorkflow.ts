@@ -111,6 +111,9 @@ export function mountStudioWorkflow({ store, projectTools, projectButton, inspec
   let savedVersion = -1;
   let preview = '';
   let ballot: PublicBallot | null = null;
+  let oasisConnection: ServiceResult<true> | null = null;
+  let oasisSending = false;
+  let oasisError = '';
   const requestIds = new Map<string, { basis: string; id: string }>();
 
   const projectCard = element('section', undefined, 'studio-workflow-card');
@@ -142,14 +145,16 @@ export function mountStudioWorkflow({ store, projectTools, projectButton, inspec
   const approval = button('Brand Lead Approve', write(approve));
   const approvalStatus = element('p', 'Awaiting brand approval.', 'studio-workflow-note');
   approvalStatus.setAttribute('role', 'status');
-  const oasisStatus = element('p', 'Oasis unavailable', 'studio-workflow-note');
+  const oasisReview = button('Send to Oasis', write(sendOasisReview));
+  const oasisStatus = element('p', undefined, 'studio-workflow-note');
+  oasisStatus.setAttribute('role', 'status');
   const openVote = button(live ? 'Open voting' : 'Open demo voting', write(publishBallot));
   const closeVote = button('Close voting', write(closeBallot));
   const demoLink = element('a', 'Open demo ballot');
   demoLink.target = '_blank';
   demoLink.rel = 'noopener';
   const creativeActions = element('div', undefined, 'studio-workflow-row');
-  creativeActions.append(approval, openVote, closeVote, demoLink);
+  creativeActions.append(approval, oasisReview, openVote, closeVote, demoLink);
   const directionTools = element('div', undefined, 'studio-workflow-row');
   directionTools.append(kitSelect, directionButton);
   creativeCard.append(element('h2', 'Creative direction'), directionTools, directionStatus, creativeActions, approvalStatus, oasisStatus);
@@ -236,6 +241,17 @@ export function mountStudioWorkflow({ store, projectTools, projectButton, inspec
     else demoLink.removeAttribute('href');
     approvalStatus.textContent = approved
       ? 'Approved by Brand Lead' : (state.video && savedVersion !== editVersion ? 'Changes need Brand Lead approval.' : 'Awaiting brand approval.');
+    const oasisSynced = !!approved && approved.approval!.fingerprint === approved.oasisSyncedFingerprint;
+    oasisReview.hidden = !live || oasisConnection?.status !== 'ready';
+    oasisReview.disabled = !approved || writing || oasisSynced;
+    if (!live) oasisStatus.textContent = 'Oasis unavailable in Local Studio.';
+    else if (!connected) oasisStatus.textContent = 'Sign in to check Oasis access.';
+    else if (oasisSending) oasisStatus.textContent = 'Sending the approved creative to Oasis…';
+    else if (oasisSynced) oasisStatus.textContent = 'This creative was sent to Oasis for review.';
+    else if (oasisError) oasisStatus.textContent = oasisError;
+    else if (!oasisConnection) oasisStatus.textContent = 'Checking Oasis access…';
+    else if (oasisConnection.status !== 'ready') oasisStatus.textContent = message(oasisConnection);
+    else oasisStatus.textContent = approved ? 'Ready to send the approved cuts to Oasis.' : 'Brand Lead approval is required to send to Oasis.';
     results.update({
       mode: live ? 'live' : 'demo',
       displayedCreative: approved && {
@@ -306,6 +322,8 @@ export function mountStudioWorkflow({ store, projectTools, projectButton, inspec
     preview = '';
     fileToSave = null;
     writing = false;
+    oasisSending = false;
+    oasisError = '';
     loading = true;
     requestIds.clear();
     editVersion++;
@@ -543,6 +561,7 @@ export function mountStudioWorkflow({ store, projectTools, projectButton, inspec
 
   function markEdited() {
     editVersion++;
+    oasisError = '';
     if (cancelDirection()) directionStatus.textContent = 'Creative edited. Request a fresh AI direction.';
     capture.controller.stop();
     retireBallot();
@@ -613,6 +632,27 @@ export function mountStudioWorkflow({ store, projectTools, projectButton, inspec
     if (result.status !== 'ready') { saveStatus.textContent = message(result); return; }
     rememberProject(result.value);
     if (version === editVersion) saveStatus.textContent = 'Brand approval saved.';
+  }
+
+  async function sendOasisReview() {
+    const approved = approvedProject();
+    if (!approved?.approval || oasisConnection?.status !== 'ready') return;
+    const active = scope;
+    const version = editVersion;
+    const { fingerprint } = approved.approval;
+    oasisSending = true;
+    oasisError = '';
+    render();
+    try {
+      const result = await liveServices.oasis.send({
+        expected: approved, fingerprint, requestId: requestId('oasis', `${fingerprint}/${approved.projectRevision}`),
+      }, { signal: AbortSignal.any([active.signal, AbortSignal.timeout(18_000)]) });
+      if (active !== scope) return;
+      if (result.status === 'ready') rememberProject(result.value);
+      else if (version === editVersion) oasisError = message(result);
+    } finally {
+      if (active === scope) oasisSending = false;
+    }
   }
 
   async function publishBallot() {
@@ -721,6 +761,10 @@ export function mountStudioWorkflow({ store, projectTools, projectButton, inspec
     connected = true;
     saveStatus.textContent = 'Connected to Base44.';
     renderKits();
+    void liveServices.oasis.status({ signal: AbortSignal.timeout(10_000) }).then((status) => {
+      oasisConnection = status;
+      render();
+    });
   }
 
   async function initialize() {

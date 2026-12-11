@@ -1,6 +1,7 @@
 import { brandGuardrails } from '../../src/features/brand/guardrails';
 import { DIRECTOR_FUNCTION } from '../../src/features/director/service';
 import { createHostedDirectorHandler } from '../../src/features/director/hosted';
+import { OASIS_REVIEW_FUNCTION } from '../../src/features/oasis/service';
 import { VOTING_ENDPOINTS } from '../../src/features/voting/service';
 import { createVotingHandlers } from '../../src/features/voting/server';
 import { isId, isRecord } from '../../src/integrations/base44/decode';
@@ -10,9 +11,11 @@ import { createCaptureServer } from '../../src/integrations/base44/server/captur
 import { createProjectServer } from '../../src/integrations/base44/server/projects';
 import { BASE44_ROUTES } from '../../src/integrations/base44/wire';
 import type { ServiceError, ServiceResult } from '../base44/shared/contracts/result';
+import { createOasisReview, type OasisSettings } from './oasis';
 import { createHostedRepositories, type HostedClient } from './repository';
 
-export const hostedEndpoints = [...Object.values(BASE44_ROUTES), DIRECTOR_FUNCTION, ...Object.values(VOTING_ENDPOINTS)];
+export const hostedEndpoints = [...Object.values(BASE44_ROUTES), DIRECTOR_FUNCTION, ...Object.values(VOTING_ENDPOINTS), OASIS_REVIEW_FUNCTION];
+export { OASIS_REVIEW_FUNCTION };
 type Endpoint = (typeof hostedEndpoints)[number];
 
 function failure(code: ServiceError['code'], message: string): ServiceResult<never> {
@@ -61,6 +64,7 @@ export async function handleHostedRequest(
   endpoint: Endpoint,
   request: Request,
   connect: (request: Request) => HostedClient,
+  oasisSettings?: OasisSettings,
 ): Promise<Response> {
   if (request.method !== 'POST') return response(failure('invalid_input', 'Use POST for this operation.'));
   try {
@@ -94,6 +98,16 @@ export async function handleHostedRequest(
         case BASE44_ROUTES.selectBrandKit: return response(await project.selectBrandKit(creator, body));
         case BASE44_ROUTES.saveCreative: return response(await project.saveCreative(creator, body));
         case BASE44_ROUTES.approveCreative: return response(await project.approveCreative(creator, body));
+        case OASIS_REVIEW_FUNCTION: {
+          if (!isRecord(body) || (body.operation !== 'status' && body.operation !== 'send')) {
+            return response(failure('invalid_input', 'Choose a valid Oasis operation.'));
+          }
+          const oasis = creator && createOasisReview(creator, oasisSettings);
+          if (!creator || !oasis) return response({ status: 'unavailable', reason: 'Oasis is unavailable for this Base44 creator.' });
+          return response(body.operation === 'status'
+            ? await oasis.status()
+            : await project.reviewInOasis(creator, body, oasis.send));
+        }
         case BASE44_ROUTES.uploadLocalClip: return response(await project.uploadLocalClip(creator, body, file!));
         case BASE44_ROUTES.uploadVariantExport: return response(await project.uploadVariantExport(creator, body, file!));
         case BASE44_ROUTES.getAssetSource: return response(await project.getAssetSource(creator, body));

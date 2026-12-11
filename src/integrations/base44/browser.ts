@@ -1,4 +1,5 @@
 import { createDirectorService } from '../../features/director/service';
+import { createOasisReviewService } from '../../features/oasis/service';
 import { createVotingService } from '../../features/voting/service';
 import { createBase44Services } from './client';
 
@@ -13,5 +14,6 @@ export const publicStudioOrigin = import.meta.env.VITE_BREAKFRAME_PUBLIC_ORIGIN 
 export const liveServices = {
   ...base44,
   director: createDirectorService(base44.functions),
+  oasis: createOasisReviewService(base44.functions),
   voting: createVotingService(base44.functions),
 };

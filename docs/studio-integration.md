@@ -10,7 +10,20 @@ The existing monitor, filmstrip, compare control, reticle, guides, watermark, an
 
 **Apply local suggestions** uses motion presets. A configured live project can request AI direction. The Studio validates the full A/B/C response and displays the notes, pick, and score after applying a matching response. A later edit invalidates pending direction and clears the earlier recommendation. Second-kit prefetch is disabled.
 
-**Brand Lead Approve** saves the creative and approves its fingerprint. An edit immediately retires the displayed approval and ballot. **Open demo voting** and the demo ballot exercise the same-session counts within this browser. Live projects share a mobile ballot through QR and copy-link controls. Each session binds the approved fingerprint and has its own counts. Vote deduplication is scoped to a browser session. Oasis is shown as unavailable.
+**Brand Lead Approve** saves the creative and approves its fingerprint. An edit immediately retires the displayed approval and ballot. **Open demo voting** and the demo ballot exercise the same-session counts within this browser. Live projects share a mobile ballot through QR and copy-link controls. Each session binds the approved fingerprint and has its own counts. Vote deduplication is scoped to a browser session.
+
+## Private Oasis review
+
+In live Studio, the configured creator can use **Send to Oasis** after Brand Lead approval. Studio sends the styles, freeze offsets, and guarded final headlines for cuts A through E, along with the brand and motion context, to the private room. The three reviewers reply in Oasis. The send is recorded against the approved creative fingerprint. Retrying the same revision uses the same Oasis idempotency key. Brand Lead approval and public voting remain available independently of Oasis.
+
+The `project/reviewInOasis` function reads these values from Base44 Secrets at request time. [Base44 hosted functions](https://docs.base44.com/developers/backend/resources/backend-functions/overview)
+
+| Secret | Value |
+| --- | --- |
+| `OASIS_API_KEY` | An Oasis workspace API key. |
+| `OASIS_REVIEW_TARGET` | JSON with `creatorId`, `orgId`, `roomId`, and the three `reviewerIds` as an array. Use the Base44 creator account ID and the IDs from the intended private Oasis room. |
+
+The function checks the authenticated creator, project ownership, current approval, room privacy, and membership before posting. The review contains the creative metadata and reviewer IDs. Base44 retains the source video, signed links, and draft copy. [Oasis REST API](https://docs.joinoasis.com/api)
 
 ## Release preparation
 
@@ -23,7 +36,7 @@ Live mode uses these public Vite settings in `.env.local`.
 | `VITE_BASE44_LOGIN_ORIGIN` | Creator sign-in origin. Defaults to the configured API origin. |
 | `VITE_BREAKFRAME_PUBLIC_ORIGIN` | HTTPS origin serving Studio, capture, and ballot links. Defaults to the current HTTPS origin for live links. |
 
-Run `npm run prepare:base44` to build Studio and generate a release directory containing the static site, four entity schemas, and 20 hosted function entries. The staged functions bind the reviewed service logic to the Base44 SDK. Owner endpoints derive creator identity from the authenticated request. Only ballot lookup and submission are public. The build leaves the linked app setup files in the worktree intact. [Base44 hosted functions](https://docs.base44.com/developers/backend/resources/backend-functions/overview)
+Run `npm run prepare:base44` to build Studio and generate a release directory containing the static site, four entity schemas, and 21 hosted function entries. The staged functions bind the reviewed service logic to the Base44 SDK. Owner endpoints derive creator identity from the authenticated request. Only ballot lookup and submission are public. The build leaves the linked app setup files in the worktree intact. [Base44 hosted functions](https://docs.base44.com/developers/backend/resources/backend-functions/overview)
 
 Publishing requires an approved release against the intended app ID. Review the app's remote schemas before applying the staged schema set, since the CLI synchronizes the full set. With authorization, run the following from the staged directory after filling in the verified origins and rebuilding.
 

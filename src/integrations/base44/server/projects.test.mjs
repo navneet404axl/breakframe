@@ -146,6 +146,59 @@ test('rechecks stored decisions before approval even if the submitted fingerprin
   })).error.code, 'invalid_input');
 });
 
+test('Oasis sync requires current owner approval and records success once without retiring votes', async () => {
+  const { server, commits } = harness();
+  const saved = (await server.saveCreative(creatorId, { expected: project, requestId: 'save', creative: edits })).value;
+  const fingerprint = await fingerprintCreative(saved);
+  const approval = { expected: saved, requestId: 'approve', fingerprint };
+  let sends = 0;
+  const send = async (creative, selectedKit, sentFingerprint) => {
+    sends++;
+    assert.equal(creative.creative.variants.A.copy.finalSfx, 'CLUTCH!');
+    assert.equal(selectedKit.kitId, kit.kitId);
+    assert.equal(sentFingerprint, fingerprint);
+    return sends === 1 ? { status: 'unavailable', reason: 'Test failure' } : { status: 'ready', value: true };
+  };
+  assert.equal((await server.reviewInOasis(creatorId, approval, send)).error.code, 'invalid_input');
+  const approved = (await server.approveCreative(creatorId, approval)).value;
+  const input = { expected: approved, fingerprint, requestId: 'review' };
+  assert.equal((await server.reviewInOasis('creator-2', input, send)).error.code, 'not_found');
+  assert.equal((await server.reviewInOasis(creatorId, { ...input, expected: saved }, send)).error.code, 'stale_revision');
+  assert.equal(sends, 0);
+  assert.equal((await server.reviewInOasis(creatorId, input, send)).status, 'unavailable');
+  assert.equal(commits.length, 2);
+  const synced = await server.reviewInOasis(creatorId, input, send);
+  assert.equal(synced.value.oasisSyncedFingerprint, fingerprint);
+  assert.deepEqual(synced.value.approval, approved.approval);
+  assert.equal(synced.value.creativeRevision, approved.creativeRevision);
+  assert.equal(commits.at(-1).retireVote, false);
+  assert.deepEqual(await server.reviewInOasis(creatorId, input, send), synced);
+  assert.deepEqual(await server.reviewInOasis(creatorId, { ...input, expected: synced.value, requestId: 'review-again' }, send), synced);
+  assert.equal(sends, 2);
+});
+
+test('an Oasis receipt cannot mark a newer creative as sent', async () => {
+  const { server, records } = harness();
+  const saved = (await server.saveCreative(creatorId, { expected: project, requestId: 'save', creative: edits })).value;
+  const fingerprint = await fingerprintCreative(saved);
+  const approved = (await server.approveCreative(creatorId, { expected: saved, fingerprint, requestId: 'approve' })).value;
+  const started = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  const pending = server.reviewInOasis(creatorId, { expected: approved, fingerprint, requestId: 'review' }, () => {
+    started.resolve();
+    return response.promise;
+  });
+  await started.promise;
+  const newer = await server.saveCreative(creatorId, {
+    expected: approved, requestId: 'new-edit', creative: { ...edits, showWatermark: true },
+  });
+  assert.equal(newer.status, 'ready');
+  response.resolve({ status: 'ready', value: true });
+  assert.equal((await pending).error.code, 'stale_revision');
+  assert.deepEqual(records.get(project.projectId).project, newer.value);
+  assert.equal(newer.value.oasisSyncedFingerprint, null);
+});
+
 test('stores new looks in the existing ballot slots and reads legacy looks alongside them', async () => {
   const { server } = harness();
   let current = project;

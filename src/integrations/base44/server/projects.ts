@@ -1,7 +1,8 @@
 import {
   fingerprintCreative, isVariantSlot, sameBrandKitRevision, sameCreativeRevision, sameProjectClipRevision, VARIANT_SLOTS,
   type BrandGuardrails, type BrandKit, type BrandKitRevision, type CreativeEdits, type CreativeMutation,
-  type CreativeSnapshot, type HookVariant, type Project, type ProjectClipRevision, type StoredAsset, type VariantSlot,
+  type CreativeFingerprint, type CreativeProject, type CreativeSnapshot, type HookVariant, type Project,
+  type ProjectClipRevision, type StoredAsset, type VariantSlot,
 } from '../../../../backend/base44/shared/contracts/project.ts';
 import type { ClipCommit } from '../../../../backend/base44/shared/contracts/capture.ts';
 import type { ServiceError, ServiceResult } from '../../../../backend/base44/shared/contracts/result.ts';
@@ -49,6 +50,10 @@ export interface PrivateProjectMedia {
   signPrivate(asset: OwnedPrivateAsset, expiresInSeconds: number): Promise<string>;
   discardUnattached?(asset: StoredAsset): Promise<void>;
 }
+
+export type SendOasisReview = (
+  project: CreativeProject, kit: BrandKit, fingerprint: CreativeFingerprint,
+) => Promise<ServiceResult<true>>;
 
 interface ProjectWriteRequest {
   readonly requestId: string;
@@ -184,6 +189,16 @@ export function createProjectServer(
     };
   }
 
+  function hasCurrentGuardedCopy(project: CreativeProject, kit: BrandKit): boolean {
+    return VARIANT_SLOTS.every((slot) => {
+      const { copy } = project.creative.variants[slot];
+      const reviewed = guardrails.reviewCopy(copy.draftSfx, kit);
+      return reviewed.finalSfx !== null && reviewed.finalSfx.trim().length > 0
+        && reviewed.finalSfx === copy.finalSfx && reviewed.wasBlocked === copy.wasBlocked
+        && reviewed.blockedReason === copy.blockedReason && reviewed.draftSfx === copy.draftSfx;
+    });
+  }
+
   return {
     async listBrandKits(creatorId: string | null): Promise<ServiceResult<readonly BrandKit[]>> {
       if (!creatorId) return signIn();
@@ -301,14 +316,9 @@ export function createProjectServer(
         if (project.status !== 'creative_ready') return fail('invalid_input', 'Save a complete creative before approving it.');
         const kit = await ownedKit(creatorId, project);
         if (!kit) return stale();
-        const valid = VARIANT_SLOTS.every((slot) => {
-          const { copy } = project.creative.variants[slot];
-          const reviewed = guardrails.reviewCopy(copy.draftSfx, kit);
-          return reviewed.finalSfx !== null && reviewed.finalSfx.trim().length > 0
-            && reviewed.finalSfx === copy.finalSfx && reviewed.wasBlocked === copy.wasBlocked
-            && reviewed.blockedReason === copy.blockedReason && reviewed.draftSfx === copy.draftSfx;
-        });
-        if (!valid) return fail('invalid_input', 'Resolve the brand copy issues before approving this creative.');
+        if (!hasCurrentGuardedCopy(project, kit)) {
+          return fail('invalid_input', 'Resolve the brand copy issues before approving this creative.');
+        }
 
         const fingerprint = await fingerprintCreative(project);
         if (fingerprint !== input.fingerprint) return stale();
@@ -324,6 +334,31 @@ export function createProjectServer(
           },
         };
         return ready({ project: next, retireVote: false });
+      });
+    },
+
+    async reviewInOasis(creatorId: string, input: unknown, send: SendOasisReview): Promise<ServiceResult<Project>> {
+      if (!isApprovalInput(input)) return fail('invalid_input', 'An approved creative fingerprint is required.');
+      return write(creatorId, input, 'reviewInOasis', input.fingerprint, async (project) => {
+        if (project.status !== 'creative_ready' || !project.approval) {
+          return fail('invalid_input', 'Approve the creative before sending it to Oasis.');
+        }
+        const fingerprint = await fingerprintCreative(project);
+        if (fingerprint !== input.fingerprint || project.approval.fingerprint !== fingerprint
+          || project.approval.creativeRevision !== project.creativeRevision || project.approval.approvedBy !== creatorId) return stale();
+        const kit = await ownedKit(creatorId, project);
+        if (!kit) return stale();
+        if (!hasCurrentGuardedCopy(project, kit)) {
+          return fail('invalid_input', 'Resolve the brand copy issues before sending this creative to Oasis.');
+        }
+        if (project.oasisSyncedFingerprint === fingerprint) return ready({ project, retireVote: false });
+
+        const result = await send(project, kit, fingerprint);
+        if (result.status !== 'ready') return result;
+        return ready({
+          project: { ...project, projectRevision: project.projectRevision + 1, updatedAt: timestamp(), oasisSyncedFingerprint: fingerprint },
+          retireVote: false,
+        });
       });
     },
 
